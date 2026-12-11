@@ -721,8 +721,8 @@ int main()
                  "a depth texture (Depth 1) against a plain one is a shape mismatch");
 
     runner.BeginSection("the storage image format is compared");
-    // Slang ac945e5 reflected `RWTexture3D<float>` with no `[format]` as Invalid while the target code stated
-    // r32float, and nothing failed
+    // Slang 77e59ba7c reflects `RWTexture3D<float>` with no `[format]` as Invalid while the target code states
+    // r32float. The code decides then.
     const std::vector<std::byte> storageImage = Assemble(k_StorageImageCs);
     const auto storageReflection = [](TextureFormat format)
     {
@@ -738,8 +738,12 @@ int main()
 
     const std::vector<ReflectedBinding> formatMissing = storageReflection(TextureFormat::Invalid);
     std::vector<const ReflectedBinding*> formatMissingPointers = PointersTo(formatMissing);
-    runner.Check(Mismatches(validator.ValidateEntryPoint(storageImage, formatMissingPointers, sink), BindingMismatchKind::StorageFormat),
-                 "a storage image that reflection reads with no format is a mismatch");
+    const CookResult<BindingComparison> formatMissingResult = validator.ValidateEntryPoint(storageImage, formatMissingPointers, sink);
+    runner.Check(formatMissingResult.has_value() && formatMissingResult->Matches(),
+                 "a storage image that reflection reads with no format matches, because the code decides");
+    runner.Check(formatMissingResult.has_value() && formatMissingResult->Emitted.StorageFormats.size() == 1u &&
+                     formatMissingResult->Emitted.StorageFormats[0].Format == TextureFormat::R32Float,
+                 "the facts state the format of the code for that image");
 
     const std::vector<std::byte> otherFormat = Assemble(Replace(k_StorageImageCs, "2 R32f", "2 Rgba32f"));
     runner.Check(Mismatches(validator.ValidateEntryPoint(otherFormat, formatAgreesPointers, sink), BindingMismatchKind::StorageFormat),

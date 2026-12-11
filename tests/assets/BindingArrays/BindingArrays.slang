@@ -3,7 +3,7 @@ import LodestoneAttributes;
 
 // Fixed-size binding arrays, one of each resource kind, indexed by an entry point constant (the shape of
 // nvpro_pyramid's `imageMipLevels[16]`). The sampler and the texture array pair through a dynamic index. Not cookable for
-// WGSL: Slang rejects an array of resources there (E56105).
+// WGSL: Slang rejects an array of buffers there (E56105). Since Slang 77e59ba7c it emits `binding_array` for textures and samplers.
 
 [format("rgba8")] RWTexture2D<float4> Levels[4];
 Texture2D<float4> Views[3];

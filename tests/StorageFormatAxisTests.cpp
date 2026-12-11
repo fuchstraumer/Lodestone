@@ -33,16 +33,16 @@ using namespace lodestone;
 
 constexpr std::string_view k_CapabilityWithoutFormat = "StorageImageWriteWithoutFormat";
 
-/** The subject with the literal type of one format. The store narrows the float4 to the texel of the format by hand. */
+/** The subject with the texel type and the `[format]` of one format. The store narrows the float4 to the texel of the format by hand. */
 std::string MakeControlSource(const StorageFormatInfo& format)
 {
-    const std::string_view narrow = format.SlangType == "R32F" ? ".x" : format.SlangType == "RG32F" ? ".xy" : "";
+    const std::string_view narrow = format.TexelType == "float" ? ".x" : format.TexelType == "float2" ? ".xy" : "";
     return std::format(R"(module MipControl_{0};
 
 struct MipLevel
 {{
     Texture2D<float4> previous;
-    WTexture2D<{1}> next;
+    [format("{3}")] WTexture2D<{1}> next;
 }};
 
 ParameterBlock<MipLevel> level;
@@ -58,8 +58,9 @@ void DownsampleCS(uint3 id : SV_DispatchThreadID)
 }}
 )",
                        format.EnumCase,
-                       format.SlangType,
-                       narrow);
+                       format.TexelType,
+                       narrow,
+                       format.SlangFormat);
 }
 
 std::optional<uint32_t> FindVariantOf(const manifest::EnvironmentView& environment, std::string_view enum_case)

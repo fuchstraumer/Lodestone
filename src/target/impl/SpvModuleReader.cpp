@@ -638,6 +638,10 @@ CookResult<EmittedCodeFacts> CollectEmittedCodeFacts(const ParseState& parse_sta
     for (const DeclaredBinding& binding : CollectDeclaredBindings(parse_state))
     {
         facts.DeclaredPlacements.emplace_back(binding.Group, binding.Binding);
+        if (binding.Kind == BindingKind::StorageTexture && binding.StorageFormat != TextureFormat::Invalid)
+        {
+            facts.StorageFormats.push_back(EmittedStorageFormat{ binding.Group, binding.Binding, binding.StorageFormat });
+        }
     }
 
     facts.CapabilityNames.reserve(parse_state.Capabilities.size() + parse_state.Extensions.size());

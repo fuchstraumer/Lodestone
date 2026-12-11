@@ -172,13 +172,36 @@ const ShimInterface* FindShimInterfaceByImplementation(std::string_view implemen
     {
         for (const AccessModel access : { AccessModel::Handle, AccessModel::Pointer })
         {
-            if (!ShimImplName(row, access).empty() && ShimImplName(row, access) == implementation)
+            const std::string_view cell = ShimImplName(row, access);
+            if (cell.empty())
+            {
+                continue;
+            }
+
+            const bool isFormatImplementation = row.ImplementationTakesFormat && implementation.starts_with(cell) &&
+                                                implementation.size() > cell.size() && implementation[cell.size()] == '_';
+            if (cell == implementation || isFormatImplementation)
             {
                 out_access = access;
                 return &row;
             }
         }
     }
+    return nullptr;
+}
+
+const ShimInterface* FindShimInterfaceByBoundFormatImplementation(std::string_view implementation) noexcept
+{
+    for (const ShimInterface& row : k_ShimInterfaces)
+    {
+        const bool matches = row.ImplementationTakesFormat && !row.Bound.empty() && implementation.starts_with(row.Bound) &&
+                             implementation.size() > row.Bound.size() && implementation[row.Bound.size()] == '_';
+        if (matches)
+        {
+            return &row;
+        }
+    }
+
     return nullptr;
 }
 

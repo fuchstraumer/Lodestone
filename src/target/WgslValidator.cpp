@@ -112,6 +112,12 @@ CookResult<std::unique_ptr<const ParsedEmittedCode>> WgslValidator::parseEmitted
         for (const tint::inspector::ResourceBinding& binding : wgslBindings)
         {
             facts.DeclaredPlacements.emplace_back(binding.bind_group, binding.binding);
+
+            const TextureFormat format = TextureFormatFromTint(binding.image_format);
+            if (format != TextureFormat::Invalid)
+            {
+                facts.StorageFormats.push_back(EmittedStorageFormat{ binding.bind_group, binding.binding, format });
+            }
         }
 
         parsed->EntryPointBindings.push_back(std::move(wgslBindings));
@@ -559,7 +565,9 @@ namespace
                 else if (reflectedBinding->Kind == BindingKind::StorageTexture)
                 {
                     const TextureFormat declaredFormat = TextureFormatFromTint(declaredBinding.image_format);
-                    if (declaredFormat != reflectedBinding->StorageFormat)
+                    // reflection reports no format for a texture with no [format], and the code decides then
+                    if (reflectedBinding->StorageFormat != TextureFormat::Invalid &&
+                        declaredFormat != reflectedBinding->StorageFormat)
                     {
                         record(BindingMismatchKind::StorageFormat,
                                std::string{ magic_enum::enum_name(declaredFormat) },

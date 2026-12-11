@@ -154,8 +154,12 @@ void AddVisibleStoredValues(std::span<const RawBinding> bindings,
                             bool reads_push_constants,
                             std::vector<uint32_t>& used);
 
-/** The type argument of an implementation's full name, such as `RGBA16F` in `HandleWriteStorageTexture2D<RGBA16F>`. */
+/** The text between the outermost angle brackets of a full type name, such as `T, Access.Read` in `Ptr<T, Access.Read>`. */
 std::string_view TypeArgumentOf(std::string_view full_name) noexcept;
+
+/** Fails when the image format that reflection reads for a Bound storage shim differs from the format that the name of
+ * its implementation states. */
+CookError CheckShimStorageFormat(DiagnosticSink& sink, slang::VariableReflection* shim_field, const RawBinding& binding);
 
 std::string FullNameOf(slang::TypeReflection* type);
 
@@ -1109,6 +1113,12 @@ CookError SlangReflector::collectBindingRangeDrafts(slang::TypeLayoutReflection*
             return applyLayoutError;
         }
 
+        const CookError shimFormatError = CheckShimStorageFormat(*sink, shimField, draft.Binding);
+        if (!shimFormatError)
+        {
+            return shimFormatError;
+        }
+
         if (globalContainer)
         {
             slang::TypeLayoutReflection* globals = containing_layout->getKind() == slang::TypeReflection::Kind::ConstantBuffer
@@ -1246,19 +1256,16 @@ CookError SlangReflector::appendStoredValueDrafts(std::span<const StoredValueLea
 
         if (row->ImplementationTakesFormat)
         {
-            const std::string fullName = FullNameOf(value.Implementation);
-            const std::string_view slangType = TypeArgumentOf(fullName);
-            const std::span<const StorageFormatInfo> formats = GetStorageFormats();
-            const auto format = std::ranges::find(formats, slangType, &StorageFormatInfo::SlangType);
-            if (format == formats.end())
+            const StorageFormatInfo* format = FindStorageFormatOfImplementation(implementationName);
+            if (format == nullptr)
             {
                 return ReportError(*sink,
                                    CookError::ReflectionUnavailable,
-                                   std::format("{}.{} has the implementation '{}', whose storage format is not one of "
-                                               "StorageFormat",
+                                   std::format("{}.{} has the implementation '{}', whose name does not end with a case "
+                                               "of StorageFormat",
                                                draft.Binding.ScopeName,
                                                value.Name,
-                                               fullName));
+                                               implementationName));
             }
             draft.Binding.StorageFormat = format->Format;
         }
@@ -2266,6 +2273,30 @@ std::string FullNameOf(slang::TypeReflection* type)
     }
     const size_t nameLength = fullName->getBufferSize();
     return std::string{ static_cast<const char*>(fullName->getBufferPointer()), nameLength };
+}
+
+CookError CheckShimStorageFormat(DiagnosticSink& sink, slang::VariableReflection* shim_field, const RawBinding& binding)
+{
+    slang::TypeReflection* type = shim_field != nullptr ? shim_field->getType() : nullptr;
+    const char* typeName = type != nullptr ? type->getName() : nullptr;
+    if (typeName == nullptr || FindShimInterfaceByBoundFormatImplementation(typeName) == nullptr)
+    {
+        return CookError::Success;
+    }
+
+    const StorageFormatInfo* format = FindStorageFormatOfImplementation(typeName);
+    if (format != nullptr && format->Format == binding.StorageFormat)
+    {
+        return CookError::Success;
+    }
+
+    return ReportError(sink,
+                       CookError::ShimStorageFormatMismatch,
+                       std::format("{}.{} is the implementation '{}', and reflection reads the image format {} for it",
+                                   binding.ScopeName,
+                                   binding.Name,
+                                   typeName,
+                                   magic_enum::enum_name(binding.StorageFormat)));
 }
 
 ResourceAccess PointerAccessOf(std::string_view full_name) noexcept

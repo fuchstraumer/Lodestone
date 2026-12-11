@@ -67,8 +67,9 @@ that `LODESTONE_COOKER_EXECUTABLE` names. A build with no cooker (Emscripten) mu
 target property `LODESTONE_MANIFEST` gives the manifest path. `OUTPUT_NAME <stem>` sets the stem of every artifact file
 name (`--output-name`), so two cooks can share one `OUTPUT_DIR`. Without it the stem is `ShaderLibrary`, no `--output-name` is passed, and
 the paths do not change. The manifest, depfile, and host header paths, and the two target properties, follow the stem. `HOST_TYPES <include>` turns on the host header
-(`--host-types`, with `--host-namespace` set to the cook name, which must be a C++ identifier). The header is a byproduct of the
-cook step, and the target property `LODESTONE_HOST_HEADER` gives its path. A consumer target depends on the cook with
+(`--host-types`, with `--host-namespace` set to the cook name, which must be a C++ identifier). The cook then writes two files,
+`<stem>.host.hpp` and `<stem>.host.inl`. Both are byproducts of the cook step, and the target property `LODESTONE_HOST_HEADER`
+gives the path of the `.hpp`. A consumer includes the `.hpp` only: it includes the `.inl` at its end. A consumer target depends on the cook with
 `add_dependencies`. The console builds whenever the cooker does. The presets `ninja-clang-cl-client` and `ninja-msvc-client` turn the cooker off:
 `scripts\configure.bat ninja-clang-cl-client`, then `scripts\build.bat RelWithDebInfo ninja-clang-cl-client`.
 
@@ -79,7 +80,11 @@ its API is COM-style interfaces, so a Debug `lodestone` loads a Release `slang-c
 static, in the configuration of this project (it shares the CRT), with no mimalloc and no tools. Slang's mimalloc stays
 inside its DLL, so a parent project can link its own mimalloc. `ConfigureSlang.cmake` holds the Slang options for both
 paths: `LODESTONE_SLANG_FORWARDED_OPTIONS` names each one that the isolated build passes on. With the option OFF, the
-old `add_subdirectory` build runs. To rebuild Slang from nothing, delete `build/<preset>/_isolated/slang-build`.
+old `add_subdirectory` build runs. To rebuild Slang from nothing, delete `build/<preset>/_isolated/slang-build` and the `lodestone_slang_build-*` stamp files (`mkdir`, `configure`, `build`, `done`) in `build/<preset>/_isolated/slang/src/lodestone_slang_build-stamp/<config>`. With the stamps present, the build fails with "not a CMake build directory" (measured 2026-11-26).
+The submodule is at `77e59ba7c` (tag `2026.23-2-g77e59ba7c`, IR module version 45). Slang takes its tag from `git describe` once and keeps it in
+the cache of its own build tree. So `cmake/IsolatedSlang.cmake` reads the tag at every configure, passes it as a forced cache entry
+(`SLANG_VERSION_FULL`), and configures again when the HEAD of the submodule moves. Before that, a Slang tree that was configured again after a
+checkout kept the old tag, and its new DLL wrote IR module version 45 into the cache folder of the old tag (measured 2026-11-26).
 
 `LODESTONE_ENABLE_WGSL` (default ON) pulls in Tint from the Dawn submodule at `third_party/dawn`,
 configured by `cmake/ConfigureTint.cmake`. The WGSL validator parses the emitted text with Tint, so a
@@ -113,6 +118,12 @@ on 2026-10-23, and 43 of 43 Debug tests pass. Run the Debug tests after a change
 table: the debug STL checks each subscript, and RelWithDebInfo checks none.
 Rename the cache folder after any run of a binary built from another Slang.
 
+A cache folder also holds `lodestone-cache-stamp.txt`: the Slang build tag and the IR module version that this Slang writes (a probe module
+gives the version). `SlangModuleContext::Initialize` compares the stamp with the stamp of the running Slang. When they differ, it deletes every
+`.slang-module` file of the folder, writes the new stamp, and notes the number of deleted files. Slang would otherwise reject a stale module
+with E00131, and the cook would fail. The deleted modules are compiled from source again and written again.
+`ModuleCacheStaleTest` seeds a folder with a module of another IR version and with a corrupt module.
+
 It runs each executable directly and prints one line for each. A failing target is run a second time
 with its output shown. The script compares each exit code with 0. A crash exits with a negative code
 (0xC0000409 from `std::terminate`), and the old check `if errorlevel 1` reported such a crash as a pass.
@@ -135,7 +146,7 @@ contents. `Check` returns its condition, so the check can guard the checks that 
 check fails, so a guard that fails cannot hide the checks behind it. To read the diagnostics of a cook, pass a
 `RecordingDiagnosticSink` to the three-argument `RunCook`.
 
-Sixty-three test targets exist: fifty-five unit tests and eight cook tests. `tests/README.md` lists what each one proves. Read it before you add or change a test, and add a row there for each new target.
+Sixty-four test targets exist: fifty-six unit tests and eight cook tests. `tests/README.md` lists what each one proves. Read it before you add or change a test, and add a row there for each new target.
 
 Each cook test writes into its own output directory. The bundle and the dedup report hold every module
 of one cook, so a module added to a cook changes those files.
@@ -168,7 +179,7 @@ point mode, `fast` without the flag; it applies to the base form too, because it
 a stem that is empty, `.`, `..`, or has `/`, `\`, or `:` is `OutputNameInvalid`; a cook removes the artifacts of its own stem only, and
 `MakeArtifactName` in `emit/ArtifactNames.hpp` builds each name; stage dumps and source folders keep their names), `--target=<name>`, `--no-validate`, `--quiet`,
 `--single-threaded`, `--no-dedupe`, `--root-from-source`, `--verify-deterministic`, `--dump-stage=<name>`, `--dump-sources`,
-`--host-types=<include>`, `--host-namespace=<name>`, and `--depfile`. `--host-types` and `--host-namespace` take their value
+`--host-types=<include>`, `--host-namespace=<name>`, and `--depfile`. `--host-types` writes `<stem>.host.hpp` and `<stem>.host.inl`. `--host-types` and `--host-namespace` take their value
 after `=`, and each needs the other (`HostNamespaceMissing`; a namespace that is not a C++ identifier or a `::` path of
 identifiers is `HostNamespaceInvalid`). `--depfile` writes `<stem>.d`, a Makefile-form depfile that names every file Slang
 read, `import` and `__include` included. `--dump-sources` writes every unique compiled source to a subfolder
@@ -471,8 +482,18 @@ number would state that every target must supply one. A target supplies a valida
    The type argument must be `public` in its module, and a plain name. Used as a function-local, a resource cannot work.
    A storage extern (`IWriteStorageTexture2D`) takes its format from an enum axis over `StorageFormat`, which
    `[ls_storage_format("AXIS")]` on the extern names. Reflection is the only reader of that attribute.
-   `MakeShimFormatLinkSources` gives one link module for each value of the axis, each worker context loads all of them
-   once, and `LinkVariant` adds the module of the variant's value. The axis must be ungated, because a variant with the
+   Slang has no format type any more (`ITexelElement::DataType`, `RGBA16F`, and the like were reverted upstream in #13712): a format is
+   the `[format("rgba16f")]` attribute of a resource. So the format is Lodestone data. `StorageFormatTable` maps each case to the
+   attribute string (`SlangFormat`), the id in Slang's `ImageFormat` enum (`SlangFormatId`), and the texel type (`TexelType`).
+   `MakeShimFormatLinkSources` gives one link module for each value of the axis. Each module defines a concrete implementation, named
+   `<cell>_<case>` (`BoundWriteStorageTexture2D_Rgba16Float`), and exports each extern as that type. The Bound form has
+   `[ls_shim_resource] [format("rgba16f")] WTexture2D<float4> texture;`. A descriptor handle cannot carry an attribute (measured
+   2026-11-26: the SPIR-V image type stays `Unknown`), so the Handle form spells the format as the third type argument:
+   `[ls_shim_value] DescriptorHandle<WTexture2D<float4, 0, 2>> texture;`. That id is a Slang internal, so `StorageFormatTest` reads the
+   `OpTypeImage` of each variant. `FindShimInterfaceByImplementation` matches a format row by the prefix `<cell>_`, and
+   `FindStorageFormatOfImplementation` reads the case from the suffix. The Handle form takes its format from that name. For the Bound form,
+   the reflected image format must equal the format of the name (`ShimStorageFormatMismatch`). Each worker context loads all of the
+   modules once, and `LinkVariant` adds the module of the variant's value. The axis must be ungated, because a variant with the
    gate off would have no format.
    Stage 3 has two entry points. `SlangCompiler::PrepareRawModule` runs once for each
    module and returns the module facts only Slang can supply: the name, the entry point names, and
@@ -507,13 +528,32 @@ number would state that every target must supply one. A target supplies a valida
    - `<stem>.dedupe.txt`, from `GenerateDedupeReport`
    - `<stem>.resources.txt`, from `BuildResourceReport` and `FormatResourceReport`, read from the written
      manifest bytes through the client views
-   - `<stem>.host.hpp`, from `EmitHostHeader`, only with `--host-types`. It reads the host type tables, the
-     resource lists, and the visibility lists of the `CookedLibrary`: one C++ struct for each distinct layout
-     (`detail::<Name>_<k>`, with explicit padding and `static_assert` of every size and offset), `<Name><CookProfile,
-     LayoutRule>` to select one by profile and layout rule, binding name constants for each entry point (a
-     binding that some variants lack is in `SomeVariants`, with the axes that change it), and `Params<CookProfile>`.
-     The cook does not remove an earlier header, and `FileOutputSink` writes no file whose bytes are unchanged, so a
-     header with unchanged text keeps its timestamp.
+   - `<stem>.host.hpp` and `<stem>.host.inl`, from `EmitHostHeader`, only with `--host-types`. It reads the host type
+     tables, the resource lists, the visibility lists, and the workgroup sizes of the `CookedLibrary`. The `.hpp` is for
+     people. It has the `CookProfile` enum, forward declarations of the selections, `<Name><CookProfile, LayoutRule>` to
+     select a struct by profile and layout rule, and then one section for each module in manifest order. A module
+     section defines one `std::string_view` constant for each binding name of the module (the union of every entry
+     point and variant). Each entry point has a comment block (the stage, the `numthreads`, each binding with its kind,
+     access, and struct, the fields of `Params`, and the bindings of some variants only) and a namespace. The namespace
+     re-exports the module constants with using-declarations, so `Mod::EntryPoint::Name` still names the constant. It
+     has `<Binding>Type<CookProfile>` (the struct and layout rule that the cook used for the binding, not generated when
+     the struct changes with an axis), the sorted arrays `Bindings` and `SomeVariantsBindings` (a binding that some
+     variants lack is in `namespace SomeVariants`, with a comment that names the axes), and `Params<CookProfile>`. An
+     empty array is `std::array<std::string_view, 0>` with `{}`. The `.hpp` includes the `.inl` at its end. The `.inl` is
+     for the compiler: one C++ struct for each distinct layout (explicit padding, and `static_assert` of every size and
+     offset), `detail::Padded`, and every `Select` specialization. A struct has the identifier of its Slang name when the
+     name has one layout in the cook. Else it has `_<Rule>` when the layout rule alone separates the layouts, and
+     `_<Profile>_<Rule>` (the first profile that selects the layout) when it does not. A generated name that two sources
+     claim in one namespace (an entry point namespace, `Params`, `SomeVariants`, `Bindings`, `SomeVariantsBindings`,
+     `detail`, a binding constant, or a `<Binding>Type`) fails the cook with `HostBindingNameCollision`, which names
+     both sources. The `numthreads` numbers come from `LibraryVariant::Workgroups` for every variant of every profile,
+     and the axes that change them come from the same one-axis class key that finds the axes that change a binding. The
+     expression text goes from `SymbolTable::NumThreadsForModule` (the argument text of the attribute, read from the
+     source line) to `RawModule::NumThreads` (in `PrepareRawModule`, for each entry point) to
+     `LibraryEntryPoint::WorkgroupExpressions`, and the comment shows it only when an argument is not a literal. A size
+     that is an expression of link-time constants has 0 in the manifest (Slang reflection does not fold it), and the
+     comment writes `?` for that component. The cook does not remove an earlier header, and `FileOutputSink` writes no
+     file whose bytes are unchanged, so a file with unchanged text keeps its timestamp.
 
    A cooked module points into its `PermutationSpace`, so the driver moves each space to the heap and
    keeps it until the emit is done.
@@ -534,15 +574,28 @@ skips, and the Slang workarounds it carries.
   `--no-validate` skips the check on purpose. The same read gives cook output: the sampler and texture pairs (task L7),
   the push constant block of the entry point constants (task L14), and the source facts. Each vertex input that the code reads must be a reflected
   vertex input with the same type (`CompareVertexInputs`, `BindingMismatchKind::VertexInput`). `--no-validate` still reads them
-  (`ParseEmittedCode` with no comparison). **The code decides which bindings an entry point uses** (`KeepDeclaredBindings`): above `--O0`
+  (`ParseEmittedCode` with no comparison). **The code also decides the workgroup size of a compute entry point**
+  (`LocalSize` or `@workgroup_size`, `EmittedCodeFacts::Workgroup`). Slang reflection reports 0 for a `numthreads` argument that is
+  an expression of link-time constants (`GROUP_SIZE * 2u`), because `PolynomialIntVal` has no link-time resolution in
+  `getComputeThreadGroupSize`. A nonzero reflected dimension must equal the code (`CompareWorkgroupSize`,
+  `BindingMismatchKind::Workgroup`). The size of the code is stored in `EntryPointCode::Workgroup`, and that field is what reaches
+  `LibraryVariant::Workgroups` and the manifest. A profile with no validator keeps the value of reflection.
+  **The code decides which bindings an entry point uses** (`KeepDeclaredBindings`): above `--O0`
   Slang gives SPIR-V to spirv-opt, which removes bindings that Slang's metadata marks used, so a reflected binding that the
-  code does not declare leaves the visibility and is not a mismatch. Every other difference still fails. One Slang fault
+  code does not declare leaves the visibility and is not a mismatch. Every other difference still fails. The same rule applies to the image
+  format of a storage texture: Slang reflects `RWTexture3D<float>` with no `[format]` as `Invalid` since 2026-11, while the code states
+  `r32float` (WGSL) or nothing (SPIR-V `Unknown`, with `StorageImageWriteWithoutFormat`). When reflection reports no format, the code decides
+  (`EmittedCodeFacts::StorageFormats`, `ResolveStorageFormatsFromCode`), and the format stays `Invalid` when the code states none. A reflected format
+  that the code contradicts still fails. When the SPIR-V code of an entry point needs `StorageImageReadWithoutFormat` or
+  `StorageImageWriteWithoutFormat` because a used storage texture has no format, the cook reports one warning for each module, entry point, and binding
+  (`ReportStorageTexturesWithoutFormat`). `[format(...)]` removes the need. The KitchenSink reference set states its formats and gets no warning, and
+  `tests/assets/Shims/StorageNoFormat.slang` keeps the no-format path covered. One Slang fault
   has a narrow workaround here, with a canary test: shader-slang/slang#13895 (`IsSlangNonReadableArrayFault`).
   `SlangMetadataCanaryTest` still watches shader-slang/slang#13789, which needs no workaround now.
 - **The delivered form check**, after the reflection cross-check (`VerifyDeliveredForm`, `model/DeliveredForm`). When the
   cook's flags are not the base flags, each entry point instance's delivered form must need no more than its base form, in
   one target: used bindings, sampler pairs (by binding), capability names (plus `SPV_KHR_non_semantic_info` from debug
-  information), workgroup memory, and entry point constants (`DeliveredFormExceedsBase`).
+  information), workgroup memory, workgroup size, and entry point constants (`DeliveredFormExceedsBase`).
 - **The sampler pair cross-check** (`VerifySamplerPairsAcrossProfiles`, `model/CookedLibrary.cpp`). The pairs that two
   profiles read for one variant must agree (`SamplerPairsTargetMismatch`), in the base form. It skips
   an entry point whose pairs the code cannot show: a combined texture sampler.
@@ -836,8 +889,9 @@ What the file system covers, read from `Linkage::setFileSystem` in the Slang sub
 - **The default cache layer is gone.** `CacheFileSystem` kept file contents and identities for each
   session. Slang's source manager still keeps each loaded file by its identity, so a file is not read
   twice for one module. No cost is measured. The KitchenSink cook time did not change visibly.
-- **Paths are UTF-8, and a combined path uses the Windows separator.** The identity of a disk file is its
-  canonical path. `FindEmbeddedBuiltin` accepts both separators.
+- **Paths are UTF-8, and a combined path is simplified, with `/` as the separator.** Slang requires this of
+  `calcCombinedPath` since #14621: `.` and `x/..` collapse, and an empty result is `.`. A bad path type gives
+  `SLANG_E_INVALID_ARG`. The identity of a disk file is its canonical path. `FindEmbeddedBuiltin` accepts both separators.
 - **Not implemented: `ISlangMutableFileSystem`.** Slang writes nothing through the session file system in
   this cooker, so no write method is needed.
 
@@ -882,7 +936,7 @@ beside them.
   decisions, and a progress log. F0, F1, F2, F3 (except F3.4d), and C11 are done. Read its progress section first, and update it at
   the end of each step.
 - `docs/diamonddogs-requests.md` — what DiamondDogs, the embedding project, needs from Lodestone. Each row has a state,
-  and the notes at the end explain the finished rows for that project's agent.
+  and new rows are D1 and up. `docs/diamonddogs-requests-archive-2026-11.md` holds the rows E1 to E5 and C1 to C33 and the notes that explain the finished rows for that project's agent.
 
 Two terms from phase F are worth carrying into any discussion of variants:
 

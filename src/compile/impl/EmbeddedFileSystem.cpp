@@ -25,6 +25,7 @@ namespace
     std::filesystem::path PathFromUtf8(const char* path);
     SlangResult CreateStringBlob(std::string_view text, ISlangBlob** out_blob);
     SlangResult CreatePathBlob(const std::filesystem::path& path, ISlangBlob** out_blob);
+    SlangResult CreateSimplifiedPathBlob(const std::filesystem::path& path, ISlangBlob** out_blob);
     SlangResult LoadDiskFile(const char* path, ISlangBlob** out_blob);
     SlangResult GetCanonicalPath(const char* path, ISlangBlob** out_path);
 }
@@ -80,10 +81,15 @@ SlangResult EmbeddedFileSystem::calcCombinedPath(SlangPathType from_path_type,
                                                  const char* path,
                                                  ISlangBlob** path_out)
 {
+    if ((from_path_type != SLANG_PATH_TYPE_FILE) && (from_path_type != SLANG_PATH_TYPE_DIRECTORY))
+    {
+        return SLANG_E_INVALID_ARG;
+    }
+
     const std::filesystem::path fromPath = PathFromUtf8(from_path);
     const std::filesystem::path directory =
         (from_path_type == SLANG_PATH_TYPE_FILE) ? fromPath.parent_path() : fromPath;
-    return CreatePathBlob(directory / PathFromUtf8(path), path_out);
+    return CreateSimplifiedPathBlob(directory / PathFromUtf8(path), path_out);
 }
 
 SlangResult EmbeddedFileSystem::getPathType(const char* path, SlangPathType* path_type_out)
@@ -219,6 +225,18 @@ namespace
     SlangResult CreatePathBlob(const std::filesystem::path& path, ISlangBlob** out_blob)
     {
         const std::u8string text = path.u8string();
+        return CreateStringBlob(std::string_view{ reinterpret_cast<const char*>(text.data()), text.size() }, out_blob);
+    }
+
+    SlangResult CreateSimplifiedPathBlob(const std::filesystem::path& path, ISlangBlob** out_blob)
+    {
+        // Slang requires collapsed "." and ".." segments, "/" as the separator, and "." for an empty path
+        std::u8string text = path.lexically_normal().generic_u8string();
+        if (text.empty())
+        {
+            text = u8".";
+        }
+
         return CreateStringBlob(std::string_view{ reinterpret_cast<const char*>(text.data()), text.size() }, out_blob);
     }
 

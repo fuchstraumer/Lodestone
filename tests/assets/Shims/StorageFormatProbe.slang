@@ -1,14 +1,14 @@
 module StorageFormatProbe;
 
-// One write-only storage texture for each accepted format, written with the Slang type that names the format. Each variable
+// One write-only storage texture for each accepted format, written with the `[format]` attribute. Each variable
 // is named for its case in StorageFormat, and the test reads the format of each binding back from the manifest.
 
-WTexture2D<RGBA8Unorm> Rgba8Unorm;
-WTexture2D<RGBA8Snorm> Rgba8Snorm;
-WTexture2D<RGBA16F> Rgba16Float;
-WTexture2D<R32F> R32Float;
-WTexture2D<RG32F> Rg32Float;
-WTexture2D<RGBA32F> Rgba32Float;
+[format("rgba8")] WTexture2D<float4> Rgba8Unorm;
+[format("rgba8_snorm")] WTexture2D<float4> Rgba8Snorm;
+[format("rgba16f")] WTexture2D<float4> Rgba16Float;
+[format("r32f")] WTexture2D<float> R32Float;
+[format("rg32f")] WTexture2D<float2> Rg32Float;
+[format("rgba32f")] WTexture2D<float4> Rgba32Float;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

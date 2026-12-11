@@ -185,20 +185,48 @@ int main()
     {
         const ShimFormatLinkSource& half = (*formatSources)[0];
         const ShimFormatLinkSource& single = (*formatSources)[1];
-        const char* halfClaim = "Rgba16Float links both externs of the axis to RGBA16F, in source order";
+        const char* halfClaim = "Rgba16Float links both externs of the axis to rgba16f, in source order";
         runner.CheckEqual(half.AxisName, "LEVEL_FORMAT", halfClaim);
         runner.CheckEqual(half.CaseOrdinal, 2u, halfClaim);
         runner.CheckEqual(half.Source,
-                          "import LodestoneShims;\n"
-                          "export struct Dst : IWriteStorageTexture2D = BoundWriteStorageTexture2D<RGBA16F>;\n"
-                          "export struct Half : IWriteStorageTexture2D = BoundWriteStorageTexture2D<RGBA16F>;\n",
+                          R"LS(import LodestoneAttributes;
+import LodestoneShims;
+public struct BoundWriteStorageTexture2D_Rgba16Float : IWriteStorageTexture2D
+{
+    [ls_shim_resource]
+    [format("rgba16f")]
+    WTexture2D<float4> texture;
+
+    [ForceInline]
+    public void Store(uint2 coordinate, float4 value)
+    {
+        texture.Store(coordinate, float4.FromFloat4(value));
+    }
+}
+export struct Dst : IWriteStorageTexture2D = BoundWriteStorageTexture2D_Rgba16Float;
+export struct Half : IWriteStorageTexture2D = BoundWriteStorageTexture2D_Rgba16Float;
+)LS",
                           halfClaim);
         const char* singleClaim = "R32Float links both to R32F";
         runner.CheckEqual(single.CaseOrdinal, 3u, singleClaim);
         runner.CheckEqual(single.Source,
-                          "import LodestoneShims;\n"
-                          "export struct Dst : IWriteStorageTexture2D = BoundWriteStorageTexture2D<R32F>;\n"
-                          "export struct Half : IWriteStorageTexture2D = BoundWriteStorageTexture2D<R32F>;\n",
+                          R"LS(import LodestoneAttributes;
+import LodestoneShims;
+public struct BoundWriteStorageTexture2D_R32Float : IWriteStorageTexture2D
+{
+    [ls_shim_resource]
+    [format("r32f")]
+    WTexture2D<float> texture;
+
+    [ForceInline]
+    public void Store(uint2 coordinate, float4 value)
+    {
+        texture.Store(coordinate, float.FromFloat4(value));
+    }
+}
+export struct Dst : IWriteStorageTexture2D = BoundWriteStorageTexture2D_R32Float;
+export struct Half : IWriteStorageTexture2D = BoundWriteStorageTexture2D_R32Float;
+)LS",
                           singleClaim);
     }
 
@@ -224,9 +252,22 @@ int main()
         if (runner.CheckOk(modernFormats, "the format modules of spirv-modern-mutable link") && !modernFormats->empty())
         {
             runner.CheckEqual(modernFormats->front().Source,
-                              "import LodestoneShims;\n"
-                              "export struct Dst : IWriteStorageTexture2D = HandleWriteStorageTexture2D<RGBA16F>;\n"
-                              "export struct Half : IWriteStorageTexture2D = HandleWriteStorageTexture2D<RGBA16F>;\n",
+                              R"LS(import LodestoneAttributes;
+import LodestoneShims;
+public struct HandleWriteStorageTexture2D_Rgba16Float : IWriteStorageTexture2D
+{
+    [ls_shim_value]
+    DescriptorHandle<WTexture2D<float4, 0, 2>> texture;
+
+    [ForceInline]
+    public void Store(uint2 coordinate, float4 value)
+    {
+        texture.Store(coordinate, float4.FromFloat4(value));
+    }
+}
+export struct Dst : IWriteStorageTexture2D = HandleWriteStorageTexture2D_Rgba16Float;
+export struct Half : IWriteStorageTexture2D = HandleWriteStorageTexture2D_Rgba16Float;
+)LS",
                               "a storage texture links the Handle form with the format of the variant");
         }
         runner.CheckEqual(SingleForm(modern->Forms), AccessModel::Invalid, "spirv-modern-mutable has no single form for every class");

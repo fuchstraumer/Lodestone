@@ -12,33 +12,37 @@ fixed, remove it; when a task is done, add one line to section 7 and remove its 
 
 ---
 
-## 1. State on 2026-10-24
+## 1. State on 2026-11-26
 
-- RelWithDebInfo, `ninja-msvc`: build green, 45 of 45 tests (after F4.0, not committed). Known-good dumps: 60 of 60
-  (checked 2026-10-24).
-- Debug: do not run it unattended (section 2, item 2).
-- Manifest format version 17. `CLAUDE.md` ("One output form") holds the layout of each version's addition.
-- Phases D and E are complete. Phase F has F0, F1, F2, F3.1 to F3.4c, F3.5, C11, F4.0, F4.A, F4.1, F4.2, F4.3, and most of F4.4 done; F4, F5, and F6 are open.
-- **Phase F is the current work.** The VeloxRhi rendergraph tasks (`docs/rendergraph-integration-tasks.md`) are done
-  except L11 (optional dispatch extent) and a JSON writer for the resource report. L5 and L6 became phase F slice F3:
-  F3.1 to F3.4c are done (format 15, committed), and F3.5 (the capability-axis check) is done. **Next: the rest of F4 for `spirv-modern`**
-  (the heap in the manifest, F4.5 offsets against the code, sampler pairs of handles; then the profile is complete and the
-  test-only `AllowIncompleteProfiles` goes), then F4.6 (plan in `docs/phase-f-plan.md`). F3.4d (bindings per stage and
-  bind groups) waits for a consumer to name its limits. After F3: F2 (the shim module and the two tables), F4 (Pointer and
-  Handle placements, and unbounded binding arrays), F5 (binding-time lowering), and F6. `docs/phase-f-plan.md` has the
-  slices and a progress log. The author calls phase F the last major feature work.
-- **DiamondDogs requests still open** (`docs/diamonddogs-requests.md`): C6
-  (generated host layout headers, after phase F, as a second writer over the written manifest), C3 (live cook,
-  deferred), C4 (bindless, F4). C1, C2, C5 (all but F3.4d), C7, C8, C9, C11, C12, and C13 are done.
-- **Comments are compressed** (2026-10-21). Write one-line comments by default. Technique explanations go to
-  `docs/code-notes.md`, which links to the code. Code never links to `docs/`.
-- **DiamondDogs** embeds Lodestone and sends requests in `docs/diamonddogs-requests.md`. Each row has a state.
-  Do not edit the DiamondDogs tree: the author passes news to its agent.
-- **The author wants feature discipline.** A feature goes in only with a named consumer and a test that proves
-  it. Say so when a proposal has neither.
-- **An audit track runs beside phase F** (2026-10-23). One agent audits and cleans up; another builds features. The test
-  audit is in `docs/test-audit.md` (its status section lists what is done and open). The code audit (cognitive
-  complexity, hidden costs, rule breaks) starts next; `docs/code-audit.md` holds the candidates found so far.
+- **Slang is at `77e59ba7c` (2026.23, upstream master on 2026-11-26).** The bump is done in the working tree and NOT
+  committed. The author reviews it. `docs/slang-update-report-2026-11-26.md` has the whole story, and its sections
+  "Adaptation" and "Known good and the format warning" hold the current state. Measured: 64 of 64 test targets pass in
+  RelWithDebInfo and in Debug, `ninja-clang-cl`. Known-good dumps match (KsMaterial_spirv and KsPost_spirv accepted;
+  only code length and hash changed). KitchenSink cooks are 7 to 8 percent faster than on `e9fc02c8d`.
+- **Storage formats are Lodestone data now.** Upstream reverted the format descriptor types (#13712; `e9fc02c8d` sat in a
+  five-hour window that had them). `StorageFormatTable` holds the `[format]` string, the Slang format id, and the texel type.
+  Each format link module generates a concrete shim. The Handle form spells the format as the third type argument
+  (`WTexture2D<float4, 0, 2>`), an id in Slang's internal `ImageFormat` enum; `StorageFormatTest` reads the SPIR-V to
+  catch a reorder. Open PR shader-slang/slang#13987 would add `ITexelFormat`; do not depend on it.
+- **A storage texture with no `[format]`:** the emitted code decides (WGSL states one). SPIR-V gives `Unknown` and needs
+  the `StorageImage*WithoutFormat` capabilities; the cook warns and names the binding.
+- **The module cache** has a stamp (build tag and IR version). A mismatch deletes the stale modules and recompiles them.
+  `IsolatedSlang.cmake` forces Slang's git tag at each configure. To rebuild Slang from nothing, delete
+  `_isolated/slang-build` AND the `lodestone_slang_build-*` stamp files.
+- Manifest format version 21. Committed since 2026-11-18: the host header rewrite (C28 to C32, `.hpp` plus `.inl`), the
+  workgroup size from the emitted code, C31, the shim field names (`ShimMember`), the shim attribute fix.
+- **DiamondDogs** builds against this checkout. Its rendergraph agent ("DiamondDogs rendergraph design", reachable by
+  SendMessage) waits for the commit before it builds `ninja-clang-cl` again; it has the rebuild steps and the shader
+  changes (`[format("rgba16f")] WTexture2D<float4>`, no generic storage shims). Tell it when the author commits.
+- **WGSL immediates for entry-point uniforms are blocked upstream** (only Khronos targets give entry-point uniforms the
+  push-constant layout). Plan A: upstream option, then a `wgsl-immediate` profile that reuses
+  `EntryPointConstantsDelivery::PushConstant`. The draft issue is `docs/slang-issue-wgsl-entry-point-immediates.md`.
+- **Upstream drafts to file (the author files them; remind her):** immediates, numthreads link-time fold, GLSL legalize
+  crash (ready); metadata after opt (consider a comment on #9080), std430 `@location` (consider #10802). All re-tested on
+  `77e59ba7c`. Each draft has a status block at its top.
+- Open small items: `getPath(PathKind::Simplified)` still gives the native separator; the Debug build can fail once with
+  "Permission denied" copying `slang-compiler.dll` (run it again); the `--fp-mode` default is still `fast` (the author has
+  not decided); `--report-reflection` shows reflection's workgroup size, which can be 0.
 
 ## 2. Open faults
 
@@ -87,6 +91,21 @@ Ordered by what can write wrong output first.
 
 - Read the exit code of the build itself. A pipe into `grep` or `tail` gives the exit code of that command.
 - A change to the `third_party/slang` submodule rebuilds all of Slang, about five minutes. Minimize kicking this off when you can, to a sensible degree, but don't fear it too much.
+- The submodule is at `77e59ba7c` (2026-11-26, IR module version 45). To rebuild Slang from nothing, delete `build/<preset>/_isolated/slang-build`
+  and the stamp files `lodestone_slang_build-mkdir`, `-configure`, `-build`, and `-done` under `_isolated/slang/src/lodestone_slang_build-stamp/<config>`.
+  With the stamps present, ninja skips the configure and fails with "not a CMake build directory".
+- Storage formats after the bump (2026-11-26). Slang reverted the format descriptor types (#13712), so a format is the `[format("rgba16f")]`
+  attribute again, and `StorageFormatTable` holds it as Lodestone data. The link module of each format value defines a concrete
+  `BoundWriteStorageTexture2D_<Case>` or `HandleWriteStorageTexture2D_<Case>`. A `[format]` on the member of a descriptor handle
+  does not reach the SPIR-V image type (it stays `Unknown`), so the Handle form uses `WTexture2D<float4, 0, <ImageFormat id>>`.
+  Reflection reports no format for a texture with no `[format]`, and the SPIR-V code of such a texture is `Unknown` with
+  `StorageImageReadWithoutFormat` and `StorageImageWriteWithoutFormat`. The code decides the format when reflection has none, so
+  KitchenSink `OutVolume` is `R32Float` on `wgsl` and `Invalid` on `spirv`. No cross-profile check fails on that difference.
+- On WGSL, Slang emits `RWTexture2D` as `read_write`, and WebGPU allows `rgba32float` as `read_write` only with the feature
+  `texture-formats-tier2`. A write-only image uses `WTexture2D`, which emits `write`. The shim does.
+- The module cache folder holds `lodestone-cache-stamp.txt` (build tag and IR module version). A different stamp deletes every module of
+  the folder before the cook. Slang's `SLANG_VERSION_FULL` was a cache entry of the Slang tree that a configure never refreshed, so a
+  rebuilt Slang kept its old tag. `cmake/IsolatedSlang.cmake` now forces it at every configure.
 - A Debug link can fail with `LNK1163` on a COMDAT in `ShaderManifest.cpp.obj` after an interrupted
   regeneration. A clean recompile of that file fixes it. On a clean tree, it is a real fault.
 - **An incremental link can keep stale code** (2026-09-25). If a fix seems to have no effect, delete the `.exe`
@@ -169,15 +188,16 @@ and `phase-e-interface-spike.md`).
   unwrap the array). The glslang path keeps it. The cross-check fails on access. Draft issue in `docs/`.
 - Slang does not inline a shim method, so `levels[3].Store(...)` passes the index as a parameter and needs
   `StorageImageArrayDynamicIndexing`. `[ForceInline]` keeps the constant, and every Bound method has it since F4.0.
-- A plain or shim array of storage textures fails on WGSL in Tint. E56105 covers buffer arrays only. Upstream #13708 (after
-  our submodule) emits `binding_array` for texture arrays.
+- A plain or shim array of storage textures fails on WGSL in Tint. E56105 covers buffer arrays only. Upstream #13708 emits
+  `binding_array<texture_storage_2d<...>>` for texture arrays since `77e59ba7c`, and Tint still rejects it (`ShimArrayTest` passes
+  with `TargetValidationEntryPointParseFailed`, re-tested 2026-11-26).
 - No SPIR-V grammar entry requires an `...ArrayDynamicIndexing` capability, and glslang omits them. Only the device feature
   matters, and only our reader states it.
 
 **Debug Slang.**
 
 - `loadRootModule` on `KsMaterial` raises `unexpected: duplicate global instruction` (`checkIRDuplicate` in
-  `slang-ir-link.cpp`, Debug only, inside `prelinkIR`). The cause is Slang PR #12574 (first release `v2026.17`).
+  `ir-passes/slang-ir-link.cpp`, Debug only, inside `prelinkIR`). The cause is Slang PR #12574 (first release `v2026.17`).
 - `tests/SlangPrelinkRepro.cpp` and `tests/assets/SlangPrelinkRepro/` reproduce it with two files and no Lodestone
   attribute: an imported struct implements an imported interface and calls core intrinsics, and the consumer
   calls one too. Build `SlangPrelinkRepro` in Debug after each Slang update: exit code 0 means the fault is gone.

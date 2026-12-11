@@ -23,6 +23,7 @@
 #include <functional>
 #include <ios>
 #include <iterator>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -45,6 +46,21 @@ namespace
     /** Writes through a temporary file and a rename: Slang reads the cache folder as a search path, so readers must
      * never see a partial file. */
     CookError WriteFileAtomically(const std::filesystem::path& path, std::span<const std::byte> bytes);
+
+    /** Returns the IR module version that this Slang writes, or 0 when the probe module cannot be built. */
+    SlangInt ProbeModuleVersion(slang::IGlobalSession* global_session);
+
+    /** Returns the text of the cache stamp for this Slang: the build tag and the IR module version. Empty when the
+     * version is unknown. Computed once for the process, because the Slang build cannot change under it. */
+    const std::string& CurrentCacheStamp(slang::IGlobalSession* global_session);
+
+    /** Deletes every module file of the cache folder when its stamp differs from the stamp of this Slang, and then writes
+     * the stamp. The folder name holds the build tag, but a Slang tree that was not reconfigured keeps its old tag
+     * while its IR module version changes. Slang rejects the stale file at the root load with E00131, so we remove it
+     * beforehand, and the module is compiled from source and written again. */
+    void DiscardStaleModules(slang::IGlobalSession* global_session,
+                             const std::filesystem::path& cache_path,
+                             DiagnosticSink& sink);
 
     // only `__include` fragments are walked into: their declarations are still at module scope
     void VisitModuleScopeDecls(slang::DeclReflection* reflection,
@@ -137,6 +153,7 @@ CookError SlangModuleContext::Initialize(const SlangCompilerCreateInfo& create_i
                                        cacheError.message()));
     }
     cacheDirectory = cachePath.string();
+    DiscardStaleModules(globalSession, cachePath, sink);
 
     // The include directories come before the module cache. An import that only the cache can find is a module that an
     // earlier module of this cook wrote there: it loads in this session, and it cannot be serialized for the workers.
@@ -686,6 +703,118 @@ namespace
             }
         }
         return name;
+    }
+
+    SlangInt ProbeModuleVersion(slang::IGlobalSession* global_session)
+    {
+        Slang::ComPtr<slang::ISession> probeSession;
+        const slang::SessionDesc probeDesc{};
+        if (SLANG_FAILED(global_session->createSession(probeDesc, probeSession.writeRef())))
+        {
+            return 0;
+        }
+
+        Slang::ComPtr<slang::IBlob> diagnosticsBlob;
+        slang::IModule* probeModule = probeSession->loadModuleFromSourceString("lodestone_cache_probe",
+                                                                               "lodestone_cache_probe.slang",
+                                                                               "module lodestone_cache_probe;\n",
+                                                                               diagnosticsBlob.writeRef());
+        Slang::ComPtr<slang::IBlob> serialized;
+        if (probeModule == nullptr || SLANG_FAILED(probeModule->serialize(serialized.writeRef())))
+        {
+            return 0;
+        }
+
+        SlangInt version = 0;
+        const char* compilerVersion = nullptr;
+        const char* name = nullptr;
+        if (SLANG_FAILED(probeSession->loadModuleInfoFromIRBlob(serialized, version, compilerVersion, name)))
+        {
+            return 0;
+        }
+
+        return version;
+    }
+
+    const std::string& CurrentCacheStamp(slang::IGlobalSession* global_session)
+    {
+        static std::once_flag computed;
+        static std::string stamp;
+        std::call_once(computed,
+                       [global_session]()
+                       {
+                           const SlangInt version = ProbeModuleVersion(global_session);
+                           if (version != 0)
+                           {
+                               stamp = std::format("{} ir{}\n", global_session->getBuildTagString(), version);
+                           }
+                       });
+
+        return stamp;
+    }
+
+    void DiscardStaleModules(slang::IGlobalSession* global_session,
+                             const std::filesystem::path& cache_path,
+                             DiagnosticSink& sink)
+    {
+        const std::string& stamp = CurrentCacheStamp(global_session);
+        if (stamp.empty())
+        {
+            return;
+        }
+
+        const std::filesystem::path stampPath = cache_path / "lodestone-cache-stamp.txt";
+        // the stream closes at the end of the block, because Windows cannot replace a file that is open
+        std::string storedStamp;
+        {
+            std::ifstream stampFile(stampPath, std::ios::binary);
+            storedStamp.assign(std::istreambuf_iterator<char>{ stampFile }, std::istreambuf_iterator<char>{});
+        }
+
+        if (storedStamp == stamp)
+        {
+            return;
+        }
+
+        uint32_t removedCount = 0u;
+        uint32_t keptCount = 0u;
+        std::error_code listError;
+        for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{ cache_path, listError })
+        {
+            if (entry.path().extension() != ".slang-module")
+            {
+                continue;
+            }
+
+            std::error_code removeError;
+            std::filesystem::remove(entry.path(), removeError);
+            ++(removeError ? keptCount : removedCount);
+        }
+
+        // a file that another cook holds open stays, and the next cook tries again
+        if (keptCount > 0u || listError)
+        {
+            ReportWarning(sink,
+                          std::format("cannot delete every module of the cache folder '{}' that an earlier Slang build wrote. "
+                                      "Delete the folder by hand if the cook fails with E00131",
+                                      cache_path.string()));
+            return;
+        }
+
+        const CookError written = WriteFileAtomically(stampPath, std::as_bytes(std::span{ stamp }));
+        if (written != CookError::Success)
+        {
+            ReportWarning(sink, std::format("cannot write the cache stamp '{}'", stampPath.string()));
+        }
+
+        if (removedCount > 0u)
+        {
+            ReportInfo(sink,
+                       std::format("the module cache folder '{}' held {} module(s) of another Slang build. They are deleted, "
+                                   "and the cook compiles them again",
+                                   cache_path.string(),
+                                   removedCount));
+        }
     }
 
     CookError WriteFileAtomically(const std::filesystem::path& path, std::span<const std::byte> bytes)

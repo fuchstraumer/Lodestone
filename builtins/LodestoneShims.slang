@@ -11,13 +11,13 @@ import LodestoneAttributes;
 // is not listed here cannot be written. Each case is a float format: the shader stores a `float4`, and a format with fewer
 // channels keeps the first ones.
 //
-//   Case         WGSL            Vulkan format               Slang type
-//   Rgba8Unorm   rgba8unorm      R8G8B8A8_UNORM              RGBA8Unorm
-//   Rgba8Snorm   rgba8snorm      R8G8B8A8_SNORM              RGBA8Snorm
-//   Rgba16Float  rgba16float     R16G16B16A16_SFLOAT         RGBA16F
-//   R32Float     r32float        R32_SFLOAT                  R32F
-//   Rg32Float    rg32float       R32G32_SFLOAT               RG32F
-//   Rgba32Float  rgba32float     R32G32B32A32_SFLOAT         RGBA32F
+//   Case         WGSL            Vulkan format               [format]
+//   Rgba8Unorm   rgba8unorm      R8G8B8A8_UNORM              rgba8
+//   Rgba8Snorm   rgba8snorm      R8G8B8A8_SNORM              rgba8_snorm
+//   Rgba16Float  rgba16float     R16G16B16A16_SFLOAT         rgba16f
+//   R32Float     r32float        R32_SFLOAT                  r32f
+//   Rg32Float    rg32float       R32G32_SFLOAT               rg32f
+//   Rgba32Float  rgba32float     R32G32B32A32_SFLOAT         rgba32f
 //
 // Not accepted:
 //   - The integer formats (rgba8uint, rgba16uint, r32uint, and the sint set). A shader stores a `uint4` or an `int4` to
@@ -185,8 +185,9 @@ public interface ISamplerRef
     SamplerState Get();
 }
 
-// Writes a float4 to a storage texture of one format. The format is a type argument of the implementation (RGBA16F, R32F, ...),
-// and the texel of a format with fewer channels keeps the first ones.
+// Writes a float4 to a storage texture of one format. The cooker writes one implementation for each format into the link module
+// (`BoundWriteStorageTexture2D_Rgba16Float`, ...), because a format is the `[format]` attribute of the resource and not a type.
+// The texel of a format with fewer channels keeps the first ones.
 public interface IWriteStorageTexture2D
 {
     void Store(uint2 coordinate, float4 value);
@@ -424,20 +425,6 @@ public struct BoundSampler : ISamplerRef
     }
 }
 
-// A write-only storage texture: `write` access in WGSL, which every format of StorageFormat allows.
-public struct BoundWriteStorageTexture2D<F : ITexelElement> : IWriteStorageTexture2D
-    where F.DataType : IStorageTexelFromFloat4
-{
-    [ls_shim_resource]
-    WTexture2D<F> texture;
-
-    [ForceInline]
-    public void Store(uint2 coordinate, float4 value)
-    {
-        texture.Store(coordinate, F.DataType.FromFloat4(value));
-    }
-}
-
 // The Pointer form: a buffer device address. Read access is checked by Slang's type checker only, and the SPIR-V carries no
 // NonWritable for it. The pointee is std430, like the element of a StructuredBuffer, so both forms have one layout. Slang
 // reflection ignores that data layout (shader-slang/slang#13188), so the cooker computes the stride itself.
@@ -611,18 +598,5 @@ public struct HandleSampler : ISamplerRef
     public SamplerState Get()
     {
         return sampler;
-    }
-}
-
-public struct HandleWriteStorageTexture2D<F : ITexelElement> : IWriteStorageTexture2D
-    where F.DataType : IStorageTexelFromFloat4
-{
-    [ls_shim_value]
-    DescriptorHandle<WTexture2D<F>> texture;
-
-    [ForceInline]
-    public void Store(uint2 coordinate, float4 value)
-    {
-        texture.Store(coordinate, F.DataType.FromFloat4(value));
     }
 }

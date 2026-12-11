@@ -5,7 +5,6 @@
 #include "driver/CookerOptions.hpp"
 #include "emit/OutputSink.hpp"
 #include "target/ShimTable.hpp"
-#include "target/StorageFormatTable.hpp"
 #include "target/TargetProfile.hpp"
 
 #include <array>
@@ -72,16 +71,7 @@ std::string MakeAgreementSource(std::span<const ShimInterface> table)
 
             if (row.ImplementationTakesFormat)
             {
-                // one cell for each accepted format
-                for (const StorageFormatInfo& format : GetStorageFormats())
-                {
-                    source += std::format("struct Check{0}<T : {1}> {{}};\ntypealias Cell{0} = Check{0}<{2}<{3}>>;\n",
-                                          cell,
-                                          row.Name,
-                                          impl,
-                                          format.SlangType);
-                    ++cell;
-                }
+                // the cooker writes these implementations into the link module, one for each format
                 continue;
             }
 

@@ -345,8 +345,8 @@ int main()
                  "a storage buffer reflected as structured still matches, because the shape is not a wgsl kind");
 
     runner.BeginSection("the storage texture format is compared");
-    // Slang ac945e5 reflected `RWTexture3D<float>` with no `[format]` as Invalid while the WGSL said r32float, and
-    // nothing failed. Each row changes only the reflected format.
+    // Slang 77e59ba7c reflects `RWTexture3D<float>` with no `[format]` as Invalid while the WGSL says r32float. The code
+    // decides then, and the facts state the format. Each row changes only the reflected format.
     const auto validateStorageFormat = [&](TextureFormat format)
     {
         std::vector<ReflectedBinding> storage{ MakeReflected("OutVolume", 0u, 0u, BindingKind::StorageTexture,
@@ -358,9 +358,11 @@ int main()
     const CookResult<BindingComparison> formatMatch = validateStorageFormat(TextureFormat::R32Float);
     runner.Check(formatMatch.has_value() && formatMatch->Matches(), "a storage texture with the format of the wgsl matches");
     const CookResult<BindingComparison> formatInvalid = validateStorageFormat(TextureFormat::Invalid);
-    runner.Check(formatInvalid.has_value() && !formatInvalid->Matches(),
-                 "a storage texture that reflection reads with no format fails");
-    runner.CheckEqual(KindsOf(formatInvalid), std::vector{ BindingMismatchKind::StorageFormat }, "the record names the field that differs");
+    runner.Check(formatInvalid.has_value() && formatInvalid->Matches(),
+                 "a storage texture that reflection reads with no format matches, because the code decides");
+    runner.Check(formatInvalid.has_value() && formatInvalid->Emitted.StorageFormats.size() == 1u &&
+                     formatInvalid->Emitted.StorageFormats[0].Format == TextureFormat::R32Float,
+                 "the facts state the format of the code for that texture");
     const CookResult<BindingComparison> formatOther = validateStorageFormat(TextureFormat::RGBA32Float);
     runner.Check(formatOther.has_value() && !formatOther->Matches(),
                  "a storage texture that reflection reads with another format fails");

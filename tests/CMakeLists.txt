@@ -219,6 +219,11 @@ add_lodestone_unit_test(FloatingPointModeTest FloatingPointModeTests.cpp)
 target_compile_definitions(FloatingPointModeTest PRIVATE
     LODESTONE_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/tests/assets/FloatMode")
 # --output-name: two cooks with different names share one folder, and a failed cook removes the artifacts of its own name only.
+# A cache folder with a module of another IR version, or with a corrupt module, under the stamp of an older Slang build:
+# the cook discards the modules, compiles them again, and succeeds.
+add_lodestone_unit_test(ModuleCacheStaleTest ModuleCacheStaleTests.cpp)
+target_compile_definitions(ModuleCacheStaleTest PRIVATE
+    LODESTONE_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/tests/assets/CrossModule")
 add_lodestone_unit_test(OutputNameTest OutputNameTests.cpp)
 target_compile_definitions(OutputNameTest PRIVATE
     LODESTONE_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/tests/assets/FloatMode")

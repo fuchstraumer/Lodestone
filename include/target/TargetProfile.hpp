@@ -2,6 +2,7 @@
 #ifndef LODESTONE_TARGET_PROFILE_HPP
 #define LODESTONE_TARGET_PROFILE_HPP
 #include "CookerErrors.hpp"
+#include "ResourceFlags.hpp"
 #include "ShaderLibraryTypes.hpp"
 #include "ShaderManifestFormat.hpp"
 #include <cstdint>
@@ -80,6 +81,14 @@ struct EmittedVertexInput
     friend bool operator==(const EmittedVertexInput&, const EmittedVertexInput&) = default;
 };
 
+/** @brief A bound storage texture that the code declares with a format. */
+struct EmittedStorageFormat
+{
+    uint32_t Group{ 0u };
+    uint32_t Binding{ 0u };
+    TextureFormat Format{ TextureFormat::Invalid };
+};
+
 /** @brief Facts only the emitted code can give. Cook output, so `--no-validate` reads them too. */
 struct EmittedCodeFacts
 {
@@ -89,6 +98,9 @@ struct EmittedCodeFacts
     std::optional<uint32_t> PushConstantExtent;
     /** Every bound placement the code declares. These are the bindings the entry point uses. */
     std::vector<std::pair<uint32_t, uint32_t>> DeclaredPlacements;
+    /** One row for each bound storage texture that the code declares with a format. The code decides the format of a
+     * texture when reflection reports none. */
+    std::vector<EmittedStorageFormat> StorageFormats;
     std::string EntryPointName;
     /** Sorted and unique: `OpCapability` and `OpExtension`, or `enable` directives. */
     std::vector<std::string> CapabilityNames;

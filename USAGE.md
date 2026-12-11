@@ -164,11 +164,19 @@ use axes, extern constants, and derived constants.
 | `ls_element_count("expr")` | A structured buffer. | The element count. The cooker multiplies it by the reflected stride. |
 | `ls_extent_1d("w")` | A 1D texture. | The width, in texels. |
 | `ls_extent_2d("w", "h")` | A 2D texture. | The width and the height. |
-| `ls_extent_3d("w", "h", "d")` | A 3D texture or an array texture. | The width, the height, and the depth or the layer count. |
+| `ls_extent_3d("w", "h", "d")` | A 3D texture or an array texture. | The width, the height, and the depth. For an array texture, the third value is the layer count. |
 | `ls_resource_role("roles")` | A buffer. | Other uses: `IndirectDispatch`, `IndirectDraw`, `IndirectDrawIndexed`, `IndexData`, `VertexData`. |
 | `ls_resource_tags("tags")` | Any resource. | Free tags for the renderer. Letters, digits, and `_.:-` only. |
 
 Separate two or more roles or tags with spaces.
+
+`DescribeCreation` tells a renderer which creation fields the shader states. For an array texture:
+
+- `ExtentX()` and `ExtentY()` are the size of one layer, and `ExtentZ()` is the layer count.
+- `Extent` and `ArrayLayers` are `Shader`, or `ShaderPerVariant` when an axis changes the footprint of the resource.
+  The cooker stores one axis mask for the whole footprint, so it cannot tell which of the three values an axis changes.
+- `ArrayLayers` is `Cpu` when the texture has no extent attribute, or when the layer count is 1. `ls_extent_2d` leaves
+  the third value at 1, so the cooker cannot tell 1 from "not stated".
 
 ```slang
 [ls_element_count("IFFT_SIZE * IFFT_SIZE * IFFT_NUM_WAVE_CASCADES")]

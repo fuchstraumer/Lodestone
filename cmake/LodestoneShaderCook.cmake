@@ -7,22 +7,24 @@
 #       [POLICY_FILE <file.toml>...]      # merged in the order given; a key that two files set is an error
 #       [INCLUDE_DIRS <dir>...]           # searched for imported modules, after the folder of each module
 #       [OUTPUT_NAME <stem>]              # file name stem of the artifacts, ShaderLibrary by default
-#       [HOST_TYPES <include>]            # also write <stem>.host.hpp. <include> is the text of the #include
-#                                         # that the header uses for float2 to float4x4 and friends
+#       [HOST_TYPES <include>]            # also write <stem>.host.hpp and <stem>.host.inl. <include> is the text of
+#                                         # the #include that the header uses for float2 to float4x4 and friends
 #       [OPTIONS <cooker argument>...])   # passed to the cooker as written, for example --quiet
 #
 # This adds a custom target <name>. Use add_dependencies to make the consuming target depend on it. The
 # target property LODESTONE_MANIFEST stores the path of the cooked manifest.
 #
 # OUTPUT_NAME is the stem of every artifact file name (<stem>.ldmanifest, <stem>.dedupe.txt, <stem>.d, and
-# <stem>.host.hpp). Two cooks with different stems can share one OUTPUT_DIR. Without it the stem is ShaderLibrary, and
+# <stem>.host.hpp, and <stem>.host.inl). Two cooks with different stems can share one OUTPUT_DIR. Without it the stem is ShaderLibrary, and
 # the cook passes no --output-name.
 #
-# HOST_TYPES turns on the host header: the C++ mirrors of the shader structs and the binding names. The cook name
-# is the C++ namespace of the header, so it must be a C++ identifier. The target property LODESTONE_HOST_HEADER
-# stores the path of the header. The cooker leaves a header with unchanged text alone, and the header is a byproduct
-# of the cook step, so Ninja skips the steps that only depend on it. The consumer must find <include> through its
-# own include directories, and must find ShaderLibraryTypes.hpp of the client library.
+# HOST_TYPES turns on the host header: the binding names, the type aliases, and a comment block for each entry point
+# (<stem>.host.hpp), and the struct layouts and type selection (<stem>.host.inl, which the header includes at its end).
+# The cook name is the C++ namespace of the header, so it must be a C++ identifier. The target property
+# LODESTONE_HOST_HEADER stores the path of the header. The cooker leaves a file with unchanged text alone, and both files
+# are byproducts of the cook step, so Ninja skips the steps that only depend on them. The consumer includes the header
+# only, and must find <include> through its own include directories, and must find ShaderLibraryTypes.hpp of the client
+# library.
 #
 # The cook re-runs when a module, the policy file, the cooker, or any file imported or included by a module
 # changes. The cooker writes a depfile (`--depfile`) that lists every file Slang read, so that consumers do
@@ -93,8 +95,10 @@ function(lodestone_add_shader_cook NAME)
         list(APPEND COOK_ARGUMENTS --include-dir "${INCLUDE_DIR}")
     endforeach ()
     set(HOST_HEADER_PATH "")
+    set(HOST_BYPRODUCTS "")
     if (COOK_HOST_TYPES)
         set(HOST_HEADER_PATH "${COOK_OUTPUT_DIR}/${OUTPUT_STEM}.host.hpp")
+        set(HOST_BYPRODUCTS "${HOST_HEADER_PATH}" "${COOK_OUTPUT_DIR}/${OUTPUT_STEM}.host.inl")
         list(APPEND COOK_ARGUMENTS "--host-types=${COOK_HOST_TYPES}" "--host-namespace=${NAME}")
     endif()
     list(APPEND COOK_ARGUMENTS ${COOK_OPTIONS} ${MODULE_PATHS})
@@ -102,7 +106,7 @@ function(lodestone_add_shader_cook NAME)
     set(MANIFEST_PATH "${COOK_OUTPUT_DIR}/${OUTPUT_STEM}.ldmanifest")
     add_custom_command(
         OUTPUT "${MANIFEST_PATH}" "${COOK_OUTPUT_DIR}/${OUTPUT_STEM}.dedupe.txt"
-        BYPRODUCTS ${HOST_HEADER_PATH}
+        BYPRODUCTS ${HOST_BYPRODUCTS}
         COMMAND "${COOKER_COMMAND}" ${COOK_ARGUMENTS}
         DEPENDS ${INPUT_DEPENDENCIES} ${COOKER_DEPENDENCY}
         DEPFILE "${COOK_OUTPUT_DIR}/${OUTPUT_STEM}.d"

@@ -30,6 +30,7 @@ namespace lodestone
 namespace
 {
     constexpr std::string_view k_ShimModuleName = "LodestoneShims";
+    constexpr std::string_view k_AttributesModuleName = "LodestoneAttributes";
     constexpr std::string_view k_StorageFormatEnumName = "StorageFormat";
 
     std::string_view Trim(std::string_view text) noexcept;
@@ -37,6 +38,10 @@ namespace
     std::string Spell(std::string_view name, std::string_view type_arguments);
     ShaderLocation LocationOf(const RawShimExtern& shim_extern) noexcept;
     std::string Join(const std::vector<std::string_view>& parts);
+    std::string MakeStorageImplementation(std::string_view interface_name,
+                                          AccessModel access,
+                                          std::string_view implementation_name,
+                                          const StorageFormatInfo& format);
 }
 
 std::vector<std::string_view> SplitShimTypeArguments(std::string_view type_arguments)
@@ -226,7 +231,9 @@ CookResult<std::vector<ShimFormatLinkSource>> MakeShimFormatLinkSources(std::spa
         {
             // StorageFormatTest proves that every case has a row
             const StorageFormatInfo* format = FindStorageFormat(axis->EnumCaseName(value.AsUInt()));
-            std::string source = std::format("import {};\n", k_ShimModuleName);
+            std::string implementations;
+            std::string exports;
+            std::set<std::string> definedImplementations;
             for (const RawShimExtern& shimExtern : externs)
             {
                 if (shimExtern.FormatAxis != first->FormatAxis)
@@ -235,15 +242,26 @@ CookResult<std::vector<ShimFormatLinkSource>> MakeShimFormatLinkSources(std::spa
                 }
 
                 const ShimInterface* shimInterface = FindShimInterface(shimExtern.Interface);
-                source += std::format("export struct {} : {} = {}<{}>;\n",
-                                      shimExtern.Name,
-                                      shimExtern.Interface,
-                                      ShimImplName(*shimInterface, ShimFormOf(forms, shimInterface->Class), language),
-                                      format->SlangType);
+                const AccessModel access = ShimFormOf(forms, shimInterface->Class);
+                const std::string implName = std::format("{}_{}",
+                                                         ShimImplName(*shimInterface, access, language),
+                                                         format->EnumCase);
+                if (definedImplementations.insert(implName).second)
+                {
+                    implementations += MakeStorageImplementation(shimExtern.Interface, access, implName, *format);
+                }
+
+                exports += std::format("export struct {} : {} = {};\n", shimExtern.Name, shimExtern.Interface, implName);
             }
+
+            const std::string source = std::format("import {};\nimport {};\n{}{}",
+                                                   k_AttributesModuleName,
+                                                   k_ShimModuleName,
+                                                   implementations,
+                                                   exports);
             sources.push_back(ShimFormatLinkSource{ .AxisName = first->FormatAxis,
                                                     .CaseOrdinal = value.AsUInt(),
-                                                    .Source = std::move(source) });
+                                                    .Source = source });
         }
     }
 
@@ -289,6 +307,37 @@ namespace
     std::string Join(const std::vector<std::string_view>& parts)
     {
         return parts | std::views::join_with(std::string_view{ ", " }) | std::ranges::to<std::string>();
+    }
+
+    std::string MakeStorageImplementation(std::string_view interface_name,
+                                          AccessModel access,
+                                          std::string_view implementation_name,
+                                          const StorageFormatInfo& format)
+    {
+        // Slang gives a format to a resource through the attribute, but a descriptor handle cannot carry an
+        // attribute, so its texture type takes the format as the third type argument
+        const bool isHandle = access == AccessModel::Handle;
+        const std::string member =
+            isHandle ? std::format("    [ls_shim_value]\n    DescriptorHandle<WTexture2D<{}, 0, {}>> texture;\n",
+                                   format.TexelType,
+                                   format.SlangFormatId)
+                     : std::format("    [ls_shim_resource]\n    [format(\"{}\")]\n    WTexture2D<{}> texture;\n",
+                                   format.SlangFormat,
+                                   format.TexelType);
+
+        return std::format("public struct {} : {}\n"
+                           "{{\n"
+                           "{}\n"
+                           "    [ForceInline]\n"
+                           "    public void Store(uint2 coordinate, float4 value)\n"
+                           "    {{\n"
+                           "        texture.Store(coordinate, {}.FromFloat4(value));\n"
+                           "    }}\n"
+                           "}}\n",
+                           implementation_name,
+                           interface_name,
+                           member,
+                           format.TexelType);
     }
 }
 

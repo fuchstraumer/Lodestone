@@ -217,7 +217,9 @@ namespace
             record(BindingMismatchKind::Shape, std::string{ ToString(declared.Shape) }, std::string{ ToString(reflected.Shape) });
         }
 
-        if ((declared.Kind == BindingKind::StorageTexture) && (declared.StorageFormat != reflected.StorageFormat))
+        // reflection reports no format for a texture with no [format], and the code decides then
+        if ((declared.Kind == BindingKind::StorageTexture) && (reflected.StorageFormat != TextureFormat::Invalid) &&
+            (declared.StorageFormat != reflected.StorageFormat))
         {
             record(BindingMismatchKind::StorageFormat,
                    std::string{ magic_enum::enum_name(declared.StorageFormat) },

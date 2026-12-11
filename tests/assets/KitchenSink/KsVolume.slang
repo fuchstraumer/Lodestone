@@ -39,6 +39,7 @@ extern static const bool WRITE_DEBUG = false;
 internal static const uint TILE = 64u;
 
 [ls_extent_3d("GRID_SIZE", "GRID_SIZE", "GRID_SIZE")]
+[format("r32f")]
 RWTexture3D<float> OutVolume;
 [ls_extent_3d("GRID_SIZE", "GRID_SIZE", "GRID_SIZE")]
 Texture3D<float> InVolume;

@@ -20,7 +20,7 @@ enum class ShimResourceClass : uint8_t
 };
 
 /** @brief The resource that a Handle or Pointer implementation stands for, which reflection gives only for the Bound form.
- * A storage texture takes its format from the type argument of the implementation. */
+ * The format of a storage texture comes from the name of the implementation (`ImplementationTakesFormat`). */
 struct ShimResource
 {
     BindingKind Kind{ BindingKind::Invalid };
@@ -42,8 +42,9 @@ struct ShimInterface
     std::string_view BoundWgsl;
     std::string_view Handle;
     std::string_view Pointer;
-    /** @brief The implementations take the Slang type of a storage format (`RGBA16F`) as their only type argument, and the
-     * interface has none. A format axis chooses it for each variant. */
+    /** @brief The cooker writes one implementation for each storage format, named `<cell>_<StorageFormat case>`
+     * (`BoundWriteStorageTexture2D_Rgba16Float`), into the link module, and the cells hold the part before the `_`. The
+     * interface has no type argument. A format axis chooses the implementation for each variant. */
     bool ImplementationTakesFormat{ false };
     ShimResource Resource;
 };
@@ -59,8 +60,13 @@ std::string_view ShimImplName(const ShimInterface& shim_interface, AccessModel a
 /** @brief `ShimImplName`, except that the Bound cell of `TargetLanguage::Wgsl` is `BoundWgsl` when that is not empty. */
 std::string_view ShimImplName(const ShimInterface& shim_interface, AccessModel access, TargetLanguage language) noexcept;
 
-/** @brief Null when no Handle or Pointer cell names `implementation`, such as `HandleTexture2D`. */
+/** @brief Null when no Handle or Pointer cell names `implementation`, such as `HandleTexture2D`. A row with
+ * `ImplementationTakesFormat` also matches `<cell>_<suffix>`. */
 const ShimInterface* FindShimInterfaceByImplementation(std::string_view implementation, AccessModel& out_access) noexcept;
+
+/** @brief Null unless a row with `ImplementationTakesFormat` has a Bound cell that `implementation` starts with, followed
+ * by `_`, such as `BoundWriteStorageTexture2D_Rgba16Float`. */
+const ShimInterface* FindShimInterfaceByBoundFormatImplementation(std::string_view implementation) noexcept;
 
 /** @brief The form that `forms` gives to `resource_class`. */
 AccessModel ShimFormOf(const ShimForms& forms, ShimResourceClass resource_class) noexcept;

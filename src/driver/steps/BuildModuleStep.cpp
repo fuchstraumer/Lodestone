@@ -16,6 +16,7 @@
 #include "model/ShaderDataSchema.hpp"
 #include "permute/PermutationAssignment.hpp"
 #include "permute/PermutationSpace.hpp"
+#include "magic_enum/magic_enum.hpp"
 #include "target/TargetProfile.hpp"
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -131,6 +133,20 @@ namespace
                                     EntryPointCode& form,
                                     const EmittedCodeFacts& facts,
                                     DiagnosticSink& diagnostics);
+    // a storage texture with no [format] has no reflected format, and the code states one: WGSL always, and SPIR-V
+    // unless the image is written with no format
+    std::vector<CodeStorageFormat> ReadStorageFormatsFromCode(std::span<const ReflectedBinding> bindings,
+                                                              std::span<const uint32_t> used_binding_indices,
+                                                              std::span<const EmittedStorageFormat> declared);
+    // moves the formats that the forms read into the bindings of the variant. Two forms that state different formats
+    // for one binding fail
+    CookError ResolveStorageFormatsFromCode(CompiledVariant& variant, DiagnosticSink& diagnostics);
+    // warns once for each (entry point, binding) when the SPIR-V code needs a without-format capability because a
+    // storage texture has no format. reported holds the messages of earlier variants of the module
+    void ReportStorageTexturesWithoutFormat(const CompiledVariant& variant,
+                                            std::string_view module_name,
+                                            std::set<std::string>& reported,
+                                            DiagnosticSink& diagnostics);
     void ReportUnreferencedBindings(const CompiledVariant& variant, DiagnosticSink& diagnostics);
     [[nodiscard]] CookError RecordFootprintDeclarations(InternedModule& interned_module,
                                                         const RawVariant& raw,
@@ -702,6 +718,8 @@ namespace
             form.Workgroup = *facts.Workgroup;
         }
 
+        form.CodeStorageFormats = ReadStorageFormatsFromCode(variant.Bindings, form.UsedBindingIndices, facts.StorageFormats);
+
         const CookError resolved = ResolveSamplerTexturePairs(variant,
                                                               entry_point,
                                                               form,
@@ -713,6 +731,110 @@ namespace
         }
 
         return ReconcileEntryPointConstants(target, variant.Bindings, entry_point, form, facts.PushConstantExtent, diagnostics);
+    }
+
+    std::vector<CodeStorageFormat> ReadStorageFormatsFromCode(std::span<const ReflectedBinding> bindings,
+                                                              std::span<const uint32_t> used_binding_indices,
+                                                              std::span<const EmittedStorageFormat> declared)
+    {
+        std::vector<CodeStorageFormat> formats;
+        for (const uint32_t bindingIndex : used_binding_indices)
+        {
+            const ReflectedBinding& binding = bindings[bindingIndex];
+            const BoundPlacement* placement = GetBoundPlacement(binding.Placement);
+            if (binding.Kind != BindingKind::StorageTexture || binding.StorageFormat != TextureFormat::Invalid ||
+                placement == nullptr)
+            {
+                continue;
+            }
+
+            const auto found = std::ranges::find_if(declared,
+                                                    [placement](const EmittedStorageFormat& entry)
+                                                    { return entry.Group == placement->Group && entry.Binding == placement->Binding; });
+            if (found != declared.end())
+            {
+                formats.push_back(CodeStorageFormat{ .BindingIndex = bindingIndex, .Format = found->Format });
+            }
+        }
+
+        return formats;
+    }
+
+    CookError ResolveStorageFormatsFromCode(CompiledVariant& variant, DiagnosticSink& diagnostics)
+    {
+        for (CompiledEntryPoint& entryPoint : variant.EntryPoints)
+        {
+            for (EntryPointCode* form : { &entryPoint.Delivered, entryPoint.Base.has_value() ? &*entryPoint.Base : nullptr })
+            {
+                if (form == nullptr)
+                {
+                    continue;
+                }
+
+                for (const CodeStorageFormat& stated : form->CodeStorageFormats)
+                {
+                    ReflectedBinding& binding = variant.Bindings[stated.BindingIndex];
+                    if (binding.StorageFormat != TextureFormat::Invalid && binding.StorageFormat != stated.Format)
+                    {
+                        return ReportError(diagnostics,
+                                           CookError::ReflectionMismatch,
+                                           std::format("{}{} [{}]: {}.{} is a storage texture with no [format], and the code "
+                                                       "of two entry points states {} and {}",
+                                                       entryPoint.Name,
+                                                       entryPoint.VariantSuffix,
+                                                       variant.VariantDescription,
+                                                       binding.ScopeName,
+                                                       binding.Name,
+                                                       magic_enum::enum_name(binding.StorageFormat),
+                                                       magic_enum::enum_name(stated.Format)));
+                    }
+
+                    binding.StorageFormat = stated.Format;
+                }
+
+                form->CodeStorageFormats.clear();
+            }
+        }
+
+        return CookError::Success;
+    }
+
+    void ReportStorageTexturesWithoutFormat(const CompiledVariant& variant,
+                                            std::string_view module_name,
+                                            std::set<std::string>& reported,
+                                            DiagnosticSink& diagnostics)
+    {
+        for (const CompiledEntryPoint& entryPoint : variant.EntryPoints)
+        {
+            const std::vector<std::string>& capabilities = entryPoint.Delivered.CodeFacts.CapabilityNames;
+            const bool needsWithoutFormat = std::ranges::contains(capabilities, "StorageImageReadWithoutFormat") ||
+                                            std::ranges::contains(capabilities, "StorageImageWriteWithoutFormat");
+            if (!needsWithoutFormat)
+            {
+                continue;
+            }
+
+            for (const uint32_t bindingIndex : entryPoint.Delivered.UsedBindingIndices)
+            {
+                const ReflectedBinding& binding = variant.Bindings[bindingIndex];
+                if (binding.Kind != BindingKind::StorageTexture || binding.StorageFormat != TextureFormat::Invalid)
+                {
+                    continue;
+                }
+
+                std::string message =
+                    std::format("{}: entry point {} needs the capabilities StorageImageReadWithoutFormat or "
+                                "StorageImageWriteWithoutFormat, because the storage texture {} has no format. "
+                                "Add [format(...)] to the texture to remove the need",
+                                module_name,
+                                entryPoint.Name,
+                                DescribeBinding(binding));
+                if (reported.insert(message).second)
+                {
+                    ReportWarning(diagnostics, std::move(message));
+                }
+            }
+        }
     }
 
     CookError ReconcileEntryPointConstants(const TargetProfile& target,
@@ -906,6 +1028,7 @@ namespace
         // the reflection report shows a variant before the code reads change its bindings, so it is written here and
         // reported with the variant below
         std::vector<RecordingDiagnosticSink> reflectionReports(reportReflection ? variant_set.Variants.size() : 0u);
+        std::set<std::string> formatWarnings;
 
         for (auto&& [idx, result] : std::views::enumerate(compileResultsList))
         {
@@ -1032,6 +1155,14 @@ namespace
             {
                 return std::unexpected(mismatches.error());
             }
+
+            const CookError formatsResolved = ResolveStorageFormatsFromCode(variant, *shared_state.Diagnostics);
+            if (formatsResolved != CookError::Success)
+            {
+                return std::unexpected(formatsResolved);
+            }
+
+            ReportStorageTexturesWithoutFormat(variant, raw_module.Name, formatWarnings, *shared_state.Diagnostics);
             std::atomic_ref<uint32_t> mismatchesRef(localStats.ReflectionMismatches);
             mismatchesRef += *mismatches;
 

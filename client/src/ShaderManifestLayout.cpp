@@ -1031,13 +1031,20 @@ namespace
         return varies ? CreationSource::ShaderPerVariant : CreationSource::Shader;
     }
 
+    CreationSource SourceOfLayers(const ResolvedResource& resource) noexcept
+    {
+        // ls_extent_2d leaves the third value at 1, so a layer count of 1 reads as not stated
+        const bool stated = resource.ExtentX() != 0u && resource.ExtentZ() > 1u;
+        return SourceOfFootprint(resource, stated);
+    }
+
     void DescribeTexture(const ResolvedResource& resource, CreationFields& fields) noexcept
     {
         const ResourceShape shape = resource.Shape();
         fields.Usage = CreationSource::Shader;
         fields.Dimension = CreationSource::Shader;
         fields.Extent = SourceOfFootprint(resource, resource.ExtentX() != 0u);
-        fields.ArrayLayers = ResourceShapeIsArray(shape) ? CreationSource::Cpu : CreationSource::Shader;
+        fields.ArrayLayers = ResourceShapeIsArray(shape) ? SourceOfLayers(resource) : CreationSource::Shader;
         fields.MipLevels = CreationSource::Cpu;
         fields.SampleCount = ResourceShapeIsMultisample(shape) ? CreationSource::Cpu : CreationSource::Shader;
     }

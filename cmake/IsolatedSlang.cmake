@@ -35,7 +35,48 @@ set(slangRuntime "${slangOutputDir}/bin/slang-compiler.dll")
 # then compiled again at every build.
 set(slangIncludeDirs "${LODESTONE_SLANG_SOURCE_DIR}/include" "${slangBinaryDir}/source/slang/slang-version-header")
 
+# Slang's GitVersion.cmake runs `git describe` only when SLANG_VERSION_FULL is not defined, and it stores the result in
+# the cache of the Slang tree. A Slang tree that is configured again after a submodule checkout therefore keeps the old
+# tag, and the DLL then writes a new IR module version under an old tag (measured 2026-11-26: IR version 45 under
+# 2026.19-87-ge9fc02c8d). The module cache folder is named by this tag. So this project reads the tag at every
+# configure, passes it as a forced cache entry, and configures again when the HEAD of the submodule moves.
+find_package(Git QUIET)
+set(slangVersionFull "0.0.0-unknown")
+set(slangVersionNumeric "0.0.0")
+if (GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${LODESTONE_SLANG_SOURCE_DIR}" describe --tags --match "v20[2-9][0-9].[0-9]*"
+        OUTPUT_VARIABLE slangDescribe
+        RESULT_VARIABLE slangDescribeResult
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${LODESTONE_SLANG_SOURCE_DIR}" rev-parse --absolute-git-dir
+        OUTPUT_VARIABLE slangGitDir
+        RESULT_VARIABLE slangGitDirResult
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    if (slangDescribeResult EQUAL 0 AND slangDescribe MATCHES "^v(([0-9]+(\\.[0-9]+)*).*)")
+        set(slangVersionFull "${CMAKE_MATCH_1}")
+        set(slangVersionNumeric "${CMAKE_MATCH_2}")
+    else()
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" -C "${LODESTONE_SLANG_SOURCE_DIR}" rev-parse --short=9 HEAD
+            OUTPUT_VARIABLE slangHead
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        message(WARNING "git describe finds no version tag in third_party/slang. Fetch the tags of the Slang repository. "
+                        "The module cache folder name uses the commit '${slangHead}' until then.")
+        set(slangVersionFull "0.0.0-${slangHead}")
+    endif()
+    if (slangGitDirResult EQUAL 0)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${slangGitDir}/HEAD")
+    endif()
+endif()
+
 set(slangCacheArgs
+    "-DSLANG_VERSION_FULL:STRING=${slangVersionFull}"
+    "-DSLANG_VERSION_NUMERIC:STRING=${slangVersionNumeric}"
     "-DCMAKE_BUILD_TYPE:STRING=Release"
     "-DCMAKE_C_COMPILER:STRING=${CMAKE_C_COMPILER}"
     "-DCMAKE_CXX_COMPILER:STRING=${CMAKE_CXX_COMPILER}"
@@ -45,6 +86,16 @@ set(slangCacheArgs
 foreach (option IN LISTS LODESTONE_SLANG_FORWARDED_OPTIONS)
     list(APPEND slangCacheArgs "-D${option}:BOOL=${${option}}")
 endforeach()
+
+# Slang adds /W4 to its own targets, and clang-cl then prints tens of thousands of warnings about code that we do
+# not own. -w disables every warning, whatever the order of the flags.
+set(thirdPartyQuietArgs "")
+if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(thirdPartyQuietArgs
+        "-DCMAKE_C_FLAGS:STRING=/DWIN32 /D_WINDOWS -w"
+        "-DCMAKE_CXX_FLAGS:STRING=/DWIN32 /D_WINDOWS /EHsc /GR -w")
+    list(APPEND slangCacheArgs ${thirdPartyQuietArgs})
+endif()
 
 ExternalProject_Add(lodestone_slang_build
     SOURCE_DIR "${LODESTONE_SLANG_SOURCE_DIR}"
@@ -131,7 +182,12 @@ if (NOT TARGET SPIRV-Tools-static)
             "-DSPIRV_TOOLS_USE_MIMALLOC:BOOL=OFF"
             "-DSKIP_SPIRV_TOOLS_INSTALL:BOOL=ON"
             ${spirvToolsRuntimeArgs}
-        BUILD_COMMAND "${CMAKE_COMMAND}" --build "${spirvToolsBinaryDir}" --config $<CONFIG> --target SPIRV-Tools-static
+            ${thirdPartyQuietArgs}
+        # a parent configuration that the inner tree does not know (for example Profile) builds the Release library;
+        # the parent maps it to Release with CMAKE_MAP_IMPORTED_CONFIG_<CONFIG>
+        BUILD_COMMAND "${CMAKE_COMMAND}" --build "${spirvToolsBinaryDir}"
+            --config $<IF:$<CONFIG:Debug,RelWithDebInfo,Release,MinSizeRel>,$<CONFIG>,Release>
+            --target SPIRV-Tools-static
         BUILD_ALWAYS ON
         BUILD_BYPRODUCTS ${spirvToolsByproducts}
         INSTALL_COMMAND ""

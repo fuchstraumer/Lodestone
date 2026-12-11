@@ -18,6 +18,7 @@
 #include "target/StorageFormatTable.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <expected>
@@ -34,6 +35,25 @@ namespace
 {
 
 using namespace lodestone;
+
+constexpr uint32_t k_OpTypeImage = 25u;
+
+/** The `ImageFormat` operand of OpTypeImage for each case, from the SPIR-V specification. */
+std::optional<uint32_t> SpirvImageFormatOf(std::string_view enum_case)
+{
+    constexpr std::array<std::pair<std::string_view, uint32_t>, 6u> k_Formats
+    {
+        std::pair<std::string_view, uint32_t>{ "Rgba32Float", 1u },
+        std::pair<std::string_view, uint32_t>{ "Rgba16Float", 2u },
+        std::pair<std::string_view, uint32_t>{ "R32Float", 3u },
+        std::pair<std::string_view, uint32_t>{ "Rgba8Unorm", 4u },
+        std::pair<std::string_view, uint32_t>{ "Rgba8Snorm", 5u },
+        std::pair<std::string_view, uint32_t>{ "Rg32Float", 6u },
+    };
+    const auto found = std::ranges::find(k_Formats, enum_case, &std::pair<std::string_view, uint32_t>::first);
+
+    return found != k_Formats.end() ? std::optional<uint32_t>{ found->second } : std::nullopt;
+}
 
 /** The cases of `StorageFormat`, as the enum axis of the shim module reads them through reflection. */
 std::vector<std::string> ReadEnumCases(const std::filesystem::path& module_path, const std::filesystem::path& cache_directory)
@@ -86,13 +106,17 @@ int main(int argc, char** argv)
     {
         cases.insert(info.EnumCase);
         formats.insert(info.Format);
-        complete = complete && info.Format != TextureFormat::Invalid && !info.SlangType.empty() && !info.WgslName.empty();
+        complete = complete && info.Format != TextureFormat::Invalid && !info.SlangFormat.empty() && !info.TexelType.empty() && info.SlangFormatId > 0 && !info.WgslName.empty();
     }
     runner.Check(cases.size() == table.size() && formats.size() == table.size() && complete,
                  "no case or texture format repeats, and no field is empty");
     const StorageFormatInfo* snorm = FindStorageFormat("Rgba8Snorm");
     runner.Check(snorm != nullptr && snorm->Format == TextureFormat::RGBA8Snorm && FindStorageFormat("Rgba8Uint") == nullptr,
                  "a case is found by name, and an integer format is not in the table");
+    runner.Check(FindStorageFormatOfImplementation("BoundWriteStorageTexture2D_Rg32Float") == FindStorageFormat("Rg32Float") &&
+                     FindStorageFormatOfImplementation("BoundWriteStorageTexture2D") == nullptr &&
+                     FindStorageFormatOfImplementation("BoundWriteStorageTexture2D_Rgba8Uint") == nullptr,
+                 "the format of an implementation is the case after the underscore");
 
     runner.BeginSection("the enum in the shim module has the cases of the table, in the same order");
     const std::vector<std::string> enumCases = ReadEnumCases(assetDirectory / "StorageFormatAxis.slang", cacheDirectory);
@@ -144,51 +168,6 @@ int main(int argc, char** argv)
                 const auto entry = found.find(std::string{ info.EnumCase });
                 runner.Check(entry != found.end() && entry->second == info.Format,
                              std::format("profile {}: {} reads back as the format of the table", profile, info.EnumCase));
-            }
-        }
-    }
-
-    runner.BeginSection("the write-only storage shim stores to the format of each type argument, with write access");
-    CookerOptions shimOptions;
-    shimOptions.ModulePaths.push_back(assetDirectory / "ShimStorage.slang");
-    shimOptions.TargetNames.emplace_back("wgsl");
-    shimOptions.TargetNames.emplace_back("spirv");
-    shimOptions.OutputPath = "StorageFormatShim";
-    MemoryOutputSink shimSink;
-    const CookResult<CookStatistics> shimCooked = RunCook(shimOptions, shimSink);
-    runner.CheckOk(shimCooked, "a shim texture of each format cooks for both targets, with both cross-checks");
-
-    const auto shimArtifact = shimSink.GetArtifacts().find(MakeArtifactName(k_DefaultOutputName, k_ManifestSuffix));
-    if (shimCooked.has_value() && shimArtifact != shimSink.GetArtifacts().end())
-    {
-        std::vector<std::byte> bytes(shimArtifact->second.size());
-        std::memcpy(bytes.data(), shimArtifact->second.data(), bytes.size());
-        const manifest::ManifestResult<manifest::BundleView> bundle = manifest::BundleView::Open(bytes);
-        for (const uint32_t profile : { 0u, 1u })
-        {
-            const manifest::ManifestResult<manifest::EnvironmentView> environment =
-                bundle.has_value() ? bundle->OpenEnvironment(profile, 0u) : std::unexpected(bundle.error());
-            if (!environment.has_value())
-            {
-                runner.Check(false, "the environment opens");
-                continue;
-            }
-
-            std::map<std::string, manifest::ResolvedResource> byName;
-            for (const manifest::ResolvedResource resource : environment->VariantAt(0u).EntryPoint(0u).Layout())
-            {
-                if (resource.ScopeName() == "levels")
-                {
-                    byName.emplace(std::string{ resource.Name() }, resource);
-                }
-            }
-            for (const StorageFormatInfo& info : table)
-            {
-                const auto entry = byName.find(std::string{ info.EnumCase });
-                runner.Check(entry != byName.end() && entry->second.Kind() == BindingKind::StorageTexture &&
-                                 entry->second.Access() == ResourceAccess::WriteOnly &&
-                                 entry->second.StorageFormat() == info.Format,
-                             std::format("profile {}: {} is a write-only storage texture of its format", profile, info.EnumCase));
             }
         }
     }
@@ -248,6 +227,74 @@ int main(int argc, char** argv)
                 }
                 runner.Check(storageTextures == 1u && matches,
                              std::format("profile {}: the variant of {} writes a storage texture of its format", profile, info.EnumCase));
+            }
+        }
+    }
+
+    runner.BeginSection("the Handle form writes the image format of its axis value into the SPIR-V of both heap lowerings");
+    CookerOptions handleOptions;
+    handleOptions.ModulePaths.push_back(assetDirectory / "ShimStorageAxis.slang");
+    handleOptions.TargetNames.emplace_back("spirv-modern-mutable");
+    handleOptions.TargetNames.emplace_back("spirv-modern-typed");
+    handleOptions.OutputPath = "StorageFormatHandle";
+    MemoryOutputSink handleSink;
+    const CookResult<CookStatistics> handleCooked = RunCook(handleOptions, handleSink);
+    runner.CheckOk(handleCooked, "every value of the format axis cooks for both modern profiles");
+
+    const auto handleArtifact = handleSink.GetArtifacts().find(MakeArtifactName(k_DefaultOutputName, k_ManifestSuffix));
+    if (handleCooked.has_value() && handleArtifact != handleSink.GetArtifacts().end())
+    {
+        std::vector<std::byte> bytes(handleArtifact->second.size());
+        std::memcpy(bytes.data(), handleArtifact->second.data(), bytes.size());
+        const manifest::ManifestResult<manifest::BundleView> bundle = manifest::BundleView::Open(bytes);
+        for (const uint32_t profile : { 0u, 1u })
+        {
+            const manifest::ManifestResult<manifest::EnvironmentView> environment =
+                bundle.has_value() ? bundle->OpenEnvironment(profile, 0u) : std::unexpected(bundle.error());
+            if (!environment.has_value())
+            {
+                runner.Check(false, "the environment opens");
+                continue;
+            }
+
+            const ManifestIndex index{ environment.value() };
+            for (const StorageFormatInfo& info : table)
+            {
+                const std::expected<VariantKey, QueryError> key =
+                    index.Query().Where("LEVEL_FORMAT", AxisValueDomain::Enum, info.EnumCase).Single();
+                const std::optional<uint32_t> variantIndex =
+                    key.has_value() ? environment->FindVariant(*key) : std::optional<uint32_t>{};
+                if (!variantIndex.has_value())
+                {
+                    runner.Check(false, std::format("profile {}: the variant of {} is found", profile, info.EnumCase));
+                    continue;
+                }
+
+                const manifest::EntryPointInstanceView instance = environment->VariantAt(*variantIndex).EntryPoint(0u);
+                bool layoutMatches = false;
+                for (const manifest::ResolvedResource resource : instance.Layout())
+                {
+                    layoutMatches = layoutMatches || (resource.Kind() == BindingKind::StorageTexture &&
+                                                      resource.StorageFormat() == info.Format);
+                }
+                runner.Check(layoutMatches,
+                             std::format("profile {}: the layout of {} has a storage texture of its format", profile, info.EnumCase));
+
+                // the id of the format in Slang's ImageFormat enum is the third type argument, so the code proves the id
+                const std::span<const uint32_t> words = instance.SpirvWords();
+                std::optional<uint32_t> imageFormat;
+                for (size_t position = 5u; position < words.size();)
+                {
+                    const uint32_t instructionWords = words[position] >> 16u;
+                    const bool isImageType = (words[position] & 0xFFFFu) == k_OpTypeImage && instructionWords >= 9u;
+                    if (isImageType)
+                    {
+                        imageFormat = words[position + 8u];
+                    }
+                    position += instructionWords == 0u ? words.size() : instructionWords;
+                }
+                runner.Check(imageFormat == SpirvImageFormatOf(info.EnumCase),
+                             std::format("profile {}: the image type of {} has the format of the table", profile, info.EnumCase));
             }
         }
     }

@@ -133,7 +133,10 @@ enum class TextureFormat : uint8_t
     Depth32Float,
 
     // appended, so that the value of an earlier format in an existing manifest keeps its meaning
-    RGBA8Snorm
+    RGBA8Snorm,
+
+    // NV12: a shader binds one plane (r8 or rg8) through a view, so reflection never reports this format
+    G8B8R8TwoPlane420Unorm
 };
 
 /** @brief The allocated dimension: an array texture is 2D with layers. */

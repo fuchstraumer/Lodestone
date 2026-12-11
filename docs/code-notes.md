@@ -31,7 +31,7 @@ offset of 0 and a sub-element space offset of 1, and its block used space 1. A n
 space of its parent (`block.Scope.SpaceBase = block.Scope.Base.Group`).
 
 **`entryPointParams`.** Slang moves the loose `uniform` parameters of an entry point into a synthetic struct.
-`slang-ir-entry-point-uniforms.cpp` writes the name `entryPointParams` as a name hint, and reflection never reports it.
+`ir-passes/slang-ir-entry-point-uniforms.cpp` writes the name `entryPointParams` as a name hint, and reflection never reports it.
 When the entry point has one struct parameter, the scope name is that parameter's name (`entryPointScope`).
 
 **Used bindings per entry point** (`CollectUsedBindingIndices`). Slang generates each entry point as its own artifact,
@@ -66,7 +66,7 @@ a push constant block whenever the layout has data, and `ReconcileEntryPointCons
 no block. A block that reflection does not state, or that covers more bytes than reflection's size, is a
 `ReflectionMismatch`. A block above `MaxPushConstantBytes` fails with `EntryPointConstantsTooLarge`.
 
-**slang#13789.** `collectMetadataFromInst` in `slang-ir-metadata.cpp` marks the whole slot range of the parameters'
+**slang#13789.** `collectMetadataFromInst` in `ir-passes/slang-ir-metadata.cpp` marks the whole slot range of the parameters'
 constant buffer as used once any part is used. A resource beside that data that the entry point does not read then shows
 in reflection and is absent from the code. Until 2026-10-25 a narrow workaround removed such a resource. Now
 `KeepDeclaredBindings` covers it with every other binding the code does not declare (section 14). The canary
@@ -365,6 +365,16 @@ Moved from `CLAUDE.md` on 2026-10-25. Each bullet is one validator of the cook.
   in its slot, and the cook replays them in variant order and stops at the first error. The memo lives for one
   environment. `PhaseTimings::CodeReadUnique` counts the reads.
 
+  The same parse reads the workgroup size of a compute entry point: `OpExecutionMode LocalSize` in SPIR-V (or the
+  constants that `LocalSizeId` names), and `workgroup_size` of Tint's inspector in WGSL. Measured 2026-11-25: Slang
+  reflection (`spReflectionEntryPoint_getComputeThreadGroupSize`, `slang-reflection-api.cpp:5234`) folds the `numthreads`
+  argument with `tryFoldIntVal`, which calls `linkTimeResolve` (`slang-linkable.cpp:1302`). `DeclRefIntVal`,
+  `TypeCastIntVal`, and `BuiltinOperationIntVal` resolve a link-time constant, but `PolynomialIntVal` (`+`, `-`, `*`,
+  `ast/slang-ast-val.h:719`) does not override it, so an expression of link-time constants stays unresolved and reflection
+  reports 0. The emitter folds the same expression, so the code has the real size. `CompareWorkgroupSize` accepts 0 for a
+  reflected dimension, requires equality for a nonzero one, and `ApplyEmittedCodeFacts` stores the size of the code in
+  `EntryPointCode::Workgroup`.
+
   The same parse also produces data (task L7): the sampler and texture pairs of each entry point. Reflection
   cannot state which sampler a texture is sampled with, so the emitted code is the only source. Tint's inspector
   gives the WGSL pairs (`GetSamplerTextureUses`), and the SPIR-V reader follows each `OpSampledImage` back through
@@ -384,7 +394,7 @@ Moved from `CLAUDE.md` on 2026-10-25. Each bullet is one validator of the cook.
 
   A known limit, measured on 2026-10-19: when an entry point has ordinary data, Slang's metadata marks every slot of
   the parameters' constant buffer as used once any part is used (`collectMetadataFromInst` in
-  `slang-ir-metadata.cpp` inserts the whole slot range of the parameter). A resource parameter beside that data
+  `ir-passes/slang-ir-metadata.cpp` inserts the whole slot range of the parameter). A resource parameter beside that data
   that the entry point does not read is then visible to reflection and absent from the code. Reported as
   shader-slang/slang#13789. Since 2026-10-25 no workaround is needed: the used bindings come from the emitted code
   (`KeepDeclaredBindings`, section 2), because spirv-opt removes bindings in the same way above `--O0`. A reflected
@@ -392,7 +402,7 @@ Moved from `CLAUDE.md` on 2026-10-25. Each bullet is one validator of the cook.
   issue.
 
   A second Slang fault, measured on 2026-10-23: the direct SPIR-V emitter gives an array of write-only storage images no
-  `NonReadable` (`maybeEmitWriteOnlyImageDecoration` in `slang-emit-spirv.cpp` does not unwrap the array, shader-slang/slang#13895), so the code
+  `NonReadable` (`maybeEmitWriteOnlyImageDecoration` in `emission/slang-emit-spirv.cpp` does not unwrap the array, shader-slang/slang#13895), so the code
   declares `ReadWrite` and reflection reads `WriteOnly`. `IsSlangNonReadableArrayFault` (in `SpvValidator.cpp`) accepts
   that one difference, for an array of storage images only, and prints a warning. `SlangNonReadableCanaryTest` fails when
   Slang decorates the array.
@@ -409,7 +419,8 @@ Moved from `CLAUDE.md` on 2026-10-25. Each bullet is one validator of the cook.
   `model/DeliveredForm.cpp`) runs only when the cook compiled a base form beside the delivered form. An optimizer only
   removes code, so the delivered form of each entry point instance must be a subset of the base form in one target: the
   used bindings, the sampler pairs (compared by binding index, since a position moves when a binding before it goes),
-  the capability names, the workgroup memory, and the entry point constants (delivery and size, not the position).
+  the capability names, the workgroup memory, the entry point constants (delivery and size, not the position), and the
+  workgroup size (it must be equal, since an optimizer never changes it).
   `SPV_KHR_non_semantic_info` is the one name the delivered form may add, for debug information. It is skipped for a
   variant with a reflection mismatch, which fails the cook already. A difference fails with `DeliveredFormExceedsBase`.
 - **The sampler pair cross-check**, after the last module and before the emit. `VerifySamplerPairsAcrossProfiles`
@@ -418,7 +429,7 @@ Moved from `CLAUDE.md` on 2026-10-25. Each bullet is one validator of the cook.
   combined texture sampler, which SPIR-V samples with no `OpSampledImage`. It reads the base form, so spirv-opt cannot
   remove a binding from one profile only. A difference fails the cook with `SamplerPairsTargetMismatch`.
 - **The source facts cross-check**, next to it. `VerifySourceFactsAcrossProfiles` (in `model/CookedLibrary.cpp`)
-  compares the workgroup memory bytes, and a portable subset of the capability names, of each entry point that two
+  compares the workgroup memory bytes, the workgroup size, and a portable subset of the capability names, of each entry point that two
   profiles cooked for one variant. The map is `f16` with `Float16`, and `subgroups` with the `GroupNonUniform` family.
   A name that only one target spells (`StorageInputOutput16`, `DrawParameters`) is not compared. A profile with no
   reader (`CookedProfile::CodeFactsRead` false) is skipped, because it stores empty facts. A difference fails the
