@@ -41,6 +41,7 @@ public:
       * calling thread, and a thread must not share it. The context keeps a reference to it. */
     [[nodiscard]] CookError Initialize(const SlangCompilerCreateInfo& create_info,
                                        slang::IGlobalSession* global_session,
+                                       SessionRole role,
                                        DiagnosticSink& sink);
     [[nodiscard]] CookError RunBootstrap();
     [[nodiscard]] CookResult<std::vector<RawAxisDeclaration>> BuildDeclaredAxes() const;

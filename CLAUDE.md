@@ -123,6 +123,7 @@ gives the version). `SlangModuleContext::Initialize` compares the stamp with the
 `.slang-module` file of the folder, writes the new stamp, and notes the number of deleted files. Slang would otherwise reject a stale module
 with E00131, and the cook would fail. The deleted modules are compiled from source again and written again.
 `ModuleCacheStaleTest` seeds a folder with a module of another IR version and with a corrupt module.
+`ModuleCacheSharedTest` cooks two modules of different folders into one cache folder.
 
 It runs each executable directly and prints one line for each. A failing target is run a second time
 with its output shown. The script compares each exit code with 0. A crash exits with a negative code
@@ -146,7 +147,7 @@ contents. `Check` returns its condition, so the check can guard the checks that 
 check fails, so a guard that fails cannot hide the checks behind it. To read the diagnostics of a cook, pass a
 `RecordingDiagnosticSink` to the three-argument `RunCook`.
 
-Sixty-four test targets exist: fifty-six unit tests and eight cook tests. `tests/README.md` lists what each one proves. Read it before you add or change a test, and add a row there for each new target.
+Sixty-five test targets exist: fifty-seven unit tests and eight cook tests. `tests/README.md` lists what each one proves. Read it before you add or change a test, and add a row there for each new target.
 
 Each cook test writes into its own output directory. The bundle and the dedup report hold every module
 of one cook, so a module added to a cook changes those files.

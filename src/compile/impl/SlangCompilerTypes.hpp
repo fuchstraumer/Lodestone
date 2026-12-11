@@ -342,7 +342,7 @@ constexpr const char* k_DisabledWarnings = "31010,41012,31106,31107";
 // options that MakeCompilerOptions appends (optimization, debug information) must have no row here. The floating
 // point mode has none either: `Linkage::addTarget` overwrites it with `TargetDesc::floatingPointMode`. A fixed row here
 // was ignored for that reason, so the old "fast" mode was Slang's default mode
-constexpr std::array<CompilerOptionRow, 7u> k_CompilerOptionRows
+constexpr std::array<CompilerOptionRow, 6u> k_CompilerOptionRows
 {
     CompilerOptionRow
     { 
@@ -371,12 +371,6 @@ constexpr std::array<CompilerOptionRow, 7u> k_CompilerOptionRows
     CompilerOptionRow
     {
         .Name = slang::CompilerOptionName::EnableMachineReadableDiagnostics,
-        .Kind = slang::CompilerOptionValueKind::Int,
-        .IntValue = 1
-    },
-    CompilerOptionRow
-    { 
-        .Name = slang::CompilerOptionName::UseUpToDateBinaryModule,
         .Kind = slang::CompilerOptionValueKind::Int,
         .IntValue = 1
     },
@@ -422,7 +416,19 @@ constexpr SlangFloatingPointMode ToSlangFloatingPointMode(manifest::FloatingPoin
 
 slang::CompilerOptionEntry ToOptionEntry(const CompilerOptionRow& row) noexcept;
 
-std::vector<slang::CompilerOptionEntry> MakeCompilerOptions(uint32_t optimization_level, uint32_t debug_level);
+/** @brief Which session of one environment a context creates. */
+enum class SessionRole : uint8_t
+{
+    // reads the module cache, so Slang checks that each cached module is up to date
+    Bootstrap,
+    // reads only the blobs that the bootstrap of this cook serialized. They cannot be stale, and a module that came from
+    // the cache loses its own source in its dependency list, so the up-to-date check rejects it
+    Worker
+};
+
+std::vector<slang::CompilerOptionEntry> MakeCompilerOptions(uint32_t optimization_level,
+                                                            uint32_t debug_level,
+                                                            SessionRole role);
 /** Returns the optimization and debug information options alone, which a target can set over the session's. */
 std::array<slang::CompilerOptionEntry, 2u> MakeFlagOptions(uint32_t optimization_level, uint32_t debug_level) noexcept;
 

@@ -224,6 +224,11 @@ target_compile_definitions(FloatingPointModeTest PRIVATE
 add_lodestone_unit_test(ModuleCacheStaleTest ModuleCacheStaleTests.cpp)
 target_compile_definitions(ModuleCacheStaleTest PRIVATE
     LODESTONE_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/tests/assets/CrossModule")
+# A module that one cook wrote into a shared cache folder, loaded by a second cook whose search paths cannot find the
+# source path that the cache entry stores: the worker sessions must load it from the bootstrap blob.
+add_lodestone_unit_test(ModuleCacheSharedTest ModuleCacheSharedTests.cpp)
+target_compile_definitions(ModuleCacheSharedTest PRIVATE
+    LODESTONE_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/tests/assets/ModuleCacheShared")
 add_lodestone_unit_test(OutputNameTest OutputNameTests.cpp)
 target_compile_definitions(OutputNameTest PRIVATE
     LODESTONE_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/tests/assets/FloatMode")

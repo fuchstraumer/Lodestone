@@ -126,7 +126,7 @@ CookError ThreadPool::prepareContext(SlangModuleContext& module_context,
     CookError error = ensureGlobalSession(slot, context_timings);
     if (error == CookError::Success)
     {
-        error = module_context.Initialize(environment.CreateInfo, slot.Session.get(), thread_sink);
+        error = module_context.Initialize(environment.CreateInfo, slot.Session.get(), SessionRole::Worker, thread_sink);
     }
 
     std::chrono::steady_clock::time_point setupStart = prepareStart;

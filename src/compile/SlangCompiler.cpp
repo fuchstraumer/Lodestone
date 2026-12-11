@@ -72,7 +72,7 @@ CookError SlangCompiler::Initialize(CompilePool& compile_pool, SlangCompilerCrea
         return globalSession.error();
     }
 
-    CookError initResult = bootstrapContext->Initialize(create_info, *globalSession, sink);
+    CookError initResult = bootstrapContext->Initialize(create_info, *globalSession, SessionRole::Bootstrap, sink);
     if (initResult != CookError::Success)
     {
         return initResult;

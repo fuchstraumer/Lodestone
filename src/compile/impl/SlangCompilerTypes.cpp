@@ -34,12 +34,22 @@ slang::CompilerOptionEntry ToOptionEntry(const CompilerOptionRow& row) noexcept
     return entry;
 }
 
-std::vector<slang::CompilerOptionEntry> MakeCompilerOptions(uint32_t optimization_level, uint32_t debug_level)
+std::vector<slang::CompilerOptionEntry> MakeCompilerOptions(uint32_t optimization_level,
+                                                            uint32_t debug_level,
+                                                            SessionRole role)
 {
     std::vector<slang::CompilerOptionEntry> options = k_CompilerOptionRows |
                                                       std::views::transform(ToOptionEntry) |
                                                       std::ranges::to<std::vector>();
     options.append_range(MakeFlagOptions(optimization_level, debug_level));
+
+    const CompilerOptionRow upToDateOption
+    {
+        .Name = slang::CompilerOptionName::UseUpToDateBinaryModule,
+        .Kind = slang::CompilerOptionValueKind::Int,
+        .IntValue = role == SessionRole::Bootstrap ? 1 : 0
+    };
+    options.push_back(ToOptionEntry(upToDateOption));
     return options;
 }
 

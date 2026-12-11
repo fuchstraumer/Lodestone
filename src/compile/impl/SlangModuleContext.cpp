@@ -122,6 +122,7 @@ CookError CreateGlobalSession(Slang::ComPtr<slang::IGlobalSession>& global_sessi
 
 CookError SlangModuleContext::Initialize(const SlangCompilerCreateInfo& create_info,
                                          slang::IGlobalSession* global_session,
+                                         SessionRole role,
                                          DiagnosticSink& sink)
 {
     diagnosticSink = &sink;
@@ -132,7 +133,7 @@ CookError SlangModuleContext::Initialize(const SlangCompilerCreateInfo& create_i
     compilesDeliveredForm = !AreBaseFlags(create_info.OptimizationLevel, create_info.DebugLevel);
 
     const std::vector<slang::CompilerOptionEntry> compileOptions =
-        MakeCompilerOptions(create_info.OptimizationLevel, create_info.DebugLevel);
+        MakeCompilerOptions(create_info.OptimizationLevel, create_info.DebugLevel, role);
 
     const std::filesystem::path canonicalModulePath = std::filesystem::canonical(create_info.ModulePath);
     const std::string sourceDirectory = canonicalModulePath.parent_path().string();
