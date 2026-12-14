@@ -123,7 +123,9 @@ gives the version). `SlangModuleContext::Initialize` compares the stamp with the
 `.slang-module` file of the folder, writes the new stamp, and notes the number of deleted files. Slang would otherwise reject a stale module
 with E00131, and the cook would fail. The deleted modules are compiled from source again and written again.
 `ModuleCacheStaleTest` seeds a folder with a module of another IR version and with a corrupt module.
-`ModuleCacheSharedTest` cooks two modules of different folders into one cache folder.
+`ModuleCacheSharedTest` cooks two modules of different folders into one cache folder. Only the bootstrap session checks that a cached module is
+up to date (`SessionRole`, `UseUpToDateBinaryModule`). A worker session turns the check off: it loads only the blobs that this cook
+serialized, and a module that came from the cache loses its own source in its dependency list, so the check rejected it (`2ac9460`).
 
 It runs each executable directly and prints one line for each. A failing target is run a second time
 with its output shown. The script compares each exit code with 0. A crash exits with a negative code

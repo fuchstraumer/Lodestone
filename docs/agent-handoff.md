@@ -12,34 +12,33 @@ fixed, remove it; when a task is done, add one line to section 7 and remove its 
 
 ---
 
-## 1. State on 2026-11-26
+## 1. State on 2026-12-11
 
-- **Slang is at `77e59ba7c` (2026.23, upstream master on 2026-11-26).** The bump is done in the working tree and NOT
-  committed. The author reviews it. `docs/slang-update-report-2026-11-26.md` has the whole story, and its sections
-  "Adaptation" and "Known good and the format warning" hold the current state. Measured: 64 of 64 test targets pass in
-  RelWithDebInfo and in Debug, `ninja-clang-cl`. Known-good dumps match (KsMaterial_spirv and KsPost_spirv accepted;
-  only code length and hash changed). KitchenSink cooks are 7 to 8 percent faster than on `e9fc02c8d`.
-- **Storage formats are Lodestone data now.** Upstream reverted the format descriptor types (#13712; `e9fc02c8d` sat in a
-  five-hour window that had them). `StorageFormatTable` holds the `[format]` string, the Slang format id, and the texel type.
-  Each format link module generates a concrete shim. The Handle form spells the format as the third type argument
-  (`WTexture2D<float4, 0, 2>`), an id in Slang's internal `ImageFormat` enum; `StorageFormatTest` reads the SPIR-V to
-  catch a reorder. Open PR shader-slang/slang#13987 would add `ITexelFormat`; do not depend on it.
-- **A storage texture with no `[format]`:** the emitted code decides (WGSL states one). SPIR-V gives `Unknown` and needs
-  the `StorageImage*WithoutFormat` capabilities; the cook warns and names the binding.
-- **The module cache** has a stamp (build tag and IR version). A mismatch deletes the stale modules and recompiles them.
-  `IsolatedSlang.cmake` forces Slang's git tag at each configure. To rebuild Slang from nothing, delete
-  `_isolated/slang-build` AND the `lodestone_slang_build-*` stamp files.
-- Manifest format version 21. Committed since 2026-11-18: the host header rewrite (C28 to C32, `.hpp` plus `.inl`), the
-  workgroup size from the emitted code, C31, the shim field names (`ShimMember`), the shim attribute fix.
-- **DiamondDogs** builds against this checkout. Its rendergraph agent ("DiamondDogs rendergraph design", reachable by
-  SendMessage) waits for the commit before it builds `ninja-clang-cl` again; it has the rebuild steps and the shader
-  changes (`[format("rgba16f")] WTexture2D<float4>`, no generic storage shims). Tell it when the author commits.
-- **WGSL immediates for entry-point uniforms are blocked upstream** (only Khronos targets give entry-point uniforms the
-  push-constant layout). Plan A: upstream option, then a `wgsl-immediate` profile that reuses
-  `EntryPointConstantsDelivery::PushConstant`. The draft issue is `docs/slang-issue-wgsl-entry-point-immediates.md`.
-- **Upstream drafts to file (the author files them; remind her):** immediates, numthreads link-time fold, GLSL legalize
-  crash (ready); metadata after opt (consider a comment on #9080), std430 `@location` (consider #10802). All re-tested on
-  `77e59ba7c`. Each draft has a status block at its top.
+- **Everything is committed.** `72372f4` updates Slang to `77e59ba7c` (2026.23) with the adaptation and adds the NV12
+  format (C33). `2ac9460` fixes the worker load failure. 65 of 65 test targets pass in RelWithDebInfo and in Debug,
+  `ninja-clang-cl`, and the known-good dumps match. `docs/slang-update-report-2026-11-26.md`, sections "Adaptation" and
+  "Known good and the format warning", hold the detail of the bump.
+- **The worker load fix (`2ac9460`).** A module that one cook wrote into a shared module cache, read by a cook whose
+  search paths cannot resolve its stored own-source path, loses that path from its dependency list. The bootstrap then
+  serialized the shorter list, and the workers' up-to-date check rejected the blob ("a worker cannot load the module").
+  Now only the bootstrap session checks (`SessionRole`). `ModuleCacheSharedTest` covers it. DiamondDogs found it
+  (HillaireAtmosphere, OceanFft and Ocean cooks); the author tells their agents herself.
+- **Storage formats are Lodestone data.** Upstream reverted the format descriptor types (#13712). `StorageFormatTable`
+  holds the `[format]` string, the Slang format id, and the texel type. The Handle form spells the format as the third type
+  argument (an id in Slang's internal `ImageFormat` enum); `StorageFormatTest` reads the SPIR-V to catch a reorder. Open
+  PR shader-slang/slang#13987 would add `ITexelFormat`; do not depend on it. A storage texture with no `[format]`: the
+  code decides, and a SPIR-V `Unknown` format gives a warning that names the binding.
+- **The module cache** has a stamp (build tag and IR version); a mismatch deletes the stale modules. To rebuild Slang from
+  nothing, delete `_isolated/slang-build` AND the `lodestone_slang_build-*` stamp files.
+- Manifest format version 21.
+- **DiamondDogs requests:** `docs/diamonddogs-requests.md` restarted on 2026-11-28. New rows are D1 and up. Open rows
+  kept their numbers: C3 (deferred), C5 (F3.4d left), C21, C24, C27 (deferred by the author until DiamondDogs settles).
+  C25 was skipped by the author. The old rows and notes are in `docs/diamonddogs-requests-archive-2026-11.md`.
+- **WGSL immediates for entry-point uniforms are blocked upstream.** Plan A: an upstream option, then a `wgsl-immediate`
+  profile that reuses `EntryPointConstantsDelivery::PushConstant`.
+- **Upstream Slang drafts (the author files them; remind her).** Filed: GLSL legalize crash, std430 `@location`. Not filed:
+  `docs/slang-issue-wgsl-entry-point-immediates.md` (blocks Plan A) and the metadata-after-opt draft (a comment on #9080).
+  Parked on purpose: numthreads link-time fold (Lodestone reads the size from the code). #13982 has PR #13992 open.
 - Open small items: `getPath(PathKind::Simplified)` still gives the native separator; the Debug build can fail once with
   "Permission denied" copying `slang-compiler.dll` (run it again); the `--fp-mode` default is still `fast` (the author has
   not decided); `--report-reflection` shows reflection's workgroup size, which can be 0.

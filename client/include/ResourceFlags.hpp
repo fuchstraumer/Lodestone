@@ -136,7 +136,11 @@ enum class TextureFormat : uint8_t
     RGBA8Snorm,
 
     // NV12: a shader binds one plane (r8 or rg8) through a view, so reflection never reports this format
-    G8B8R8TwoPlane420Unorm
+    G8B8R8TwoPlane420Unorm,
+
+      // block-compressed: sampled only, so reflection never reports these either
+    BC6HRgbUfloat,
+    BC7RgbaUnorm,
 };
 
 /** @brief The allocated dimension: an array texture is 2D with layers. */

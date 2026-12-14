@@ -780,7 +780,7 @@ notes), F3.4d (the layout limits: bindings of each kind per stage, and bind grou
   - **Access decides which formats WGSL allows.** `RWTexture2D<F>` is always `read_write` in WGSL, even for a store-only
     kernel, and Slang rejects `rgba16float` there (E56106). It also accepts `rgba8unorm`, `rg32float`, and `rgba32float` as
     `read_write`, but core WebGPU allows `read_write` for `r32*` only (the others need the
-    `readonly_and_readwrite_storage_textures` feature, `slang-emit-wgsl.cpp` `wgslFormatSupportsReadWrite`). `WTexture2D<F>`
+    `readonly_and_readwrite_storage_textures` feature, `emission/slang-emit-wgsl.cpp` `wgslFormatSupportsReadWrite`). `WTexture2D<F>`
     gives `write` access for all six, and it has `Store` and no subscript. A read-only use of a format type
     (`Texture2D<RGBA16F>`) is a sampled `texture_2d`, so a read needs no storage format.
   - The portable pattern is therefore: read through `ITexture2DRef`, write through a write-only storage shim.
@@ -865,7 +865,7 @@ notes), F3.4d (the layout limits: bindings of each kind per stage, and bind grou
     decision O24 had no mechanism. `AxisCookValues::CaseNames` holds the strings (the TOML is read before the axes exist),
     `PermutationAxis::FindEnumCase` resolves them, the validation checks each with a "did you mean", and `EnumerateVariants`
     turns them into `MakeEnum`. `PolicyDocumentTest` has the rows.
-  - **Measured:** Slang infers `rgba32f` for `RWTexture2D<float4>` with no `[format]` (`slang-check-decl.cpp`, unless
+  - **Measured:** Slang infers `rgba32f` for `RWTexture2D<float4>` with no `[format]` (`semantic-checking/slang-check-decl.cpp`, unless
     `-default-image-format-unknown`), so that form needs no `StorageImageWriteWithoutFormat` either. `[format("unknown")]`
     needs `StorageImageReadWithoutFormat` and `StorageImageWriteWithoutFormat`; the test uses it as the positive arm of the
     capability check.
@@ -892,7 +892,7 @@ notes), F3.4d (the layout limits: bindings of each kind per stage, and bind grou
   - **Slang drops `NonReadable` on an array of `WTexture2D`.** A single `WTexture2D<RGBA16F>` gets `OpDecorate NonReadable`; an
     array of them gets none, so the SPIR-V declares read-write and the cross-check fails on access (declared `ReadWrite`,
     reflection `WriteOnly`). This fails the control too, with no shim. Cause: `maybeEmitWriteOnlyImageDecoration`
-    (`slang-emit-spirv.cpp:8258`) casts the pointee to `IRTextureType`, and an array pointee returns early. The GLSL path
+    (`emission/slang-emit-spirv.cpp:8266`) casts the pointee to `IRTextureType`, and an array pointee returns early. The GLSL path
     (`-emit-spirv-via-glsl`) decorates the array, and `spirv-val` accepts it. Unchanged on `master` at `d29325a7f`. Draft
     issue: `docs/slang-issue-nonreadable-image-array.md`.
   - **A shim adds a dynamic-indexing feature to a constant index.** Slang does not inline `BoundWriteStorageTexture2D::Store`:

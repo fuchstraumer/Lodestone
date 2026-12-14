@@ -476,7 +476,7 @@ Measured on 2026-09-24. Slang at `6eb89786c`. Each probe declares
 The WGSL language accepts an override expression in `@workgroup_size` and in the extent of a
 `workgroup` array. Tint states both rules in `third_party/dawn/src/tint/lang/wgsl/resolver/resolver.cc`,
 lines 3913 and 4801. The limit is in Slang. The WGSL emitter calls the two-argument
-`getComputeThreadGroupSize` in `slang-emit-c-like.cpp:293`, and that function raises E55205 for each
+`getComputeThreadGroupSize` in `emission/slang-emit-c-like.cpp:294`, and that function raises E55205 for each
 specialization constant. A function-local array needs a constant extent in WGSL, so that row is a
 language limit too.
 
@@ -548,7 +548,7 @@ The decisions that follow from this section are in `docs/phase-f-plan.md` sectio
 Measured on 2026-09-24. Slang at `6eb89786c`. `spirv-val` ran with `--target-env vulkan1.2`.
 
 **Slang sets the SPIR-V addressing model at emit time, for the linked program.**
-`requirePhysicalStorageAddressing()` in `slang-emit-spirv.cpp:2151` switches the model when the emitter
+`requirePhysicalStorageAddressing()` in `emission/slang-emit-spirv.cpp:2151` switches the model when the emitter
 writes a physical storage pointer. The switch does not look at the source module. §9a measured a module
 that used its pointer, and it then assumed that a declared pointer was enough.
 
